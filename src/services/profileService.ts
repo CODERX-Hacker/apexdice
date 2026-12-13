@@ -1,12 +1,17 @@
 import {
+  getRedirectResult,
   linkWithPopup,
+  linkWithRedirect,
   signInAnonymously,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   User,
 } from 'firebase/auth';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -24,12 +29,15 @@ import {
   AccountType,
   applyMatchToProfile,
   AppliedMatchResult,
+  ArenaGlobalConfig,
   AvatarId,
   createDefaultProfile,
+  DEFAULT_ARENA_GLOBAL_CONFIG,
   MatchHistoryEntry,
   MatchOutcomePayload,
   mergeLeaderboardEntries,
   PlayerProfile,
+  sanitizeArenaGlobalConfig,
   sanitizeAvatarId,
   sanitizeDisplayName,
   TITLE_TAGS,
@@ -137,7 +145,7 @@ function toFirestoreProfileFields(p: PlayerProfile) {
     titleTag: sanitizeTitleTag(p.titleTag),
     avatarId: sanitizeAvatarId(p.avatarId),
     accountType: (p.accountType === 'google' ? 'google' : 'guest') as AccountType,
-    isPublic: true,
+    isPublic: p.isPublic !== false,
     rating: Math.max(100, Math.min(5000, Math.round(p.rating))),
     matchesPlayed: Math.max(0, Math.min(100000, Math.round(p.matchesPlayed))),
     matchesWon: Math.max(0, Math.min(100000, Math.round(p.matchesWon))),
@@ -157,6 +165,11 @@ function toFirestoreProfileFields(p: PlayerProfile) {
     coinTossTotal: Math.max(0, Math.min(100000, Math.round(p.coinTossTotal))),
     favoriteSkill: (p.favoriteSkill || '0.0').slice(0, 10),
     unlockedBadges: p.unlockedBadges.slice(0, 20),
+    isBanned: Boolean(p.isBanned),
+    banReason: String(p.banReason ?? '').slice(0, 200),
+    adminNote: String(p.adminNote ?? '').slice(0, 240),
+    lastSeenMs: Math.max(0, Math.round(Number(p.lastSeenMs ?? Date.now()))),
+    lastMode: String(p.lastMode ?? 'lobby').slice(0, 32) || 'lobby',
   };
 }
 
@@ -169,7 +182,7 @@ function docToProfile(raw: Record<string, unknown>, fallbackUid: string): Player
     titleTag: sanitizeTitleTag(String(raw.titleTag ?? def.titleTag)),
     avatarId: sanitizeAvatarId(String(raw.avatarId ?? def.avatarId)),
     accountType,
-    isPublic: true,
+    isPublic: raw.isPublic !== false,
     rating: Number(raw.rating ?? def.rating),
     matchesPlayed: Number(raw.matchesPlayed ?? 0),
     matchesWon: Number(raw.matchesWon ?? 0),
@@ -189,6 +202,11 @@ function docToProfile(raw: Record<string, unknown>, fallbackUid: string): Player
     coinTossTotal: Number(raw.coinTossTotal ?? 0),
     favoriteSkill: String(raw.favoriteSkill ?? '0.0'),
     unlockedBadges: Array.isArray(raw.unlockedBadges) ? (raw.unlockedBadges as string[]) : [],
+    isBanned: Boolean(raw.isBanned),
+    banReason: String(raw.banReason ?? ''),
+    adminNote: String(raw.adminNote ?? ''),
+    lastSeenMs: Number(raw.lastSeenMs ?? 0),
+    lastMode: String(raw.lastMode ?? 'lobby'),
   };
 }
 
@@ -273,14 +291,32 @@ export interface GuestSignInResult {
 }
 
 export async function signInAsGuest(): Promise<GuestSignInResult> {
-  // Start instant persisted Guest session cleanly without failing HTTP 400 when Anonymous Auth is disabled in Firebase Console.
-  setLocalGuestSessionFlag(true);
-  const localProfile = getOrCreateLocalGuestProfile();
-  return {
-    mode: 'local_guest',
-    anonymousAuthDisabled: true,
-    profile: localProfile,
-  };
+  // Attempt real Firebase Anonymous Auth so Guest accounts register in Firebase & Admin Panel.
+  // If Anonymous Auth is disabled in Firebase Console, fall back smoothly to Local Guest Mode.
+  try {
+    const cloudGuest = await tryCloudAnonymousSync();
+    return {
+      mode: 'cloud_guest',
+      anonymousAuthDisabled: false,
+      profile: cloudGuest,
+    };
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (
+      code === 'auth/admin-restricted-operation' ||
+      code === 'auth/operation-not-allowed' ||
+      code === 'auth/unauthorized-domain'
+    ) {
+      setLocalGuestSessionFlag(true);
+      const localProfile = getOrCreateLocalGuestProfile();
+      return {
+        mode: 'local_guest',
+        anonymousAuthDisabled: true,
+        profile: localProfile,
+      };
+    }
+    throw err;
+  }
 }
 
 export async function tryCloudAnonymousSync(): Promise<PlayerProfile> {
@@ -293,15 +329,84 @@ export async function tryCloudAnonymousSync(): Promise<PlayerProfile> {
   );
 }
 
+function isEmbeddedIframe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function getFirebaseAuthConsoleUrl(): string {
+  return `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
+}
+
+export function formatGoogleAuthError(error: unknown, hostnameOverride?: string): string {
+  const code = (error as { code?: string })?.code ?? '';
+  const host =
+    hostnameOverride ??
+    (typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : 'this domain');
+
+  if (code === 'auth/unauthorized-domain') {
+    return `Domain "${host}" is not authorized for Google Sign-In yet. Add "${host}" in Firebase Console → Project "${firebaseConfig.projectId}" → Authentication → Settings → Authorized domains, or click "Play as Guest" to play immediately.`;
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return `Google Sign-In is disabled in Firebase Console. Enable Google under Authentication → Sign-in method for project "${firebaseConfig.projectId}".`;
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Sign-in popup was blocked by your browser. Please allow popups for this site or try again.';
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Google Sign-In was canceled before completing.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error while contacting Google Sign-In. Check your connection and try again.';
+  }
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return error.message;
+  }
+  return 'Unable to complete Google Sign-In right now. You can use "Play as Guest" anytime.';
+}
+
+export async function resolveGoogleRedirectResult(
+  seedFromLocalGuest?: PlayerProfile | null,
+): Promise<PlayerProfile | null> {
+  const res = await getRedirectResult(auth);
+  if (!res?.user) return null;
+  setLocalGuestSessionFlag(false);
+  return loadOrCreateCloudProfile(
+    res.user,
+    seedFromLocalGuest && seedFromLocalGuest.matchesPlayed > 0 ? seedFromLocalGuest : null,
+  );
+}
+
+export function isRedirectInitiatedError(error: unknown): boolean {
+  return (error as { code?: string })?.code === 'auth/redirect-initiated';
+}
+
 export async function signInWithGoogleAccount(
   seedFromLocalGuest?: PlayerProfile | null,
 ): Promise<PlayerProfile> {
-  const cred = await signInWithPopup(auth, googleProvider);
-  setLocalGuestSessionFlag(false);
-  return loadOrCreateCloudProfile(
-    cred.user,
-    seedFromLocalGuest && seedFromLocalGuest.matchesPlayed > 0 ? seedFromLocalGuest : null,
-  );
+  try {
+    const cred = await signInWithPopup(auth, googleProvider);
+    setLocalGuestSessionFlag(false);
+    return loadOrCreateCloudProfile(
+      cred.user,
+      seedFromLocalGuest && seedFromLocalGuest.matchesPlayed > 0 ? seedFromLocalGuest : null,
+    );
+  } catch (error) {
+    const code = (error as { code?: string })?.code ?? '';
+    if (
+      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-environment') &&
+      !isEmbeddedIframe()
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      const sentinel = new Error('Redirecting to Google Sign-In...') as Error & { code?: string };
+      sentinel.code = 'auth/redirect-initiated';
+      throw sentinel;
+    }
+    throw error;
+  }
 }
 
 export async function upgradeGuestToGoogle(
@@ -317,6 +422,15 @@ export async function upgradeGuestToGoogle(
       const code = (error as { code?: string })?.code ?? '';
       if (code === 'auth/credential-already-in-use' || code === 'auth/email-already-in-use') {
         return signInWithGoogleAccount(currentGuestProfile);
+      }
+      if (
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-environment') &&
+        !isEmbeddedIframe()
+      ) {
+        await linkWithRedirect(cur, googleProvider);
+        const sentinel = new Error('Redirecting to link your Google account...') as Error & { code?: string };
+        sentinel.code = 'auth/redirect-initiated';
+        throw sentinel;
       }
       throw error;
     }
@@ -494,5 +608,125 @@ export async function fetchArenaLeaderboard(
   } catch (error) {
     console.warn(`Leaderboard fallback for ${path}:`, error);
     return mergeLeaderboardEntries([], activeProfile);
+  }
+}
+
+export async function updateProfilePresence(
+  profile: PlayerProfile | null,
+  user: User | null,
+  mode: string,
+): Promise<void> {
+  if (!profile || !user || profile.uid === LOCAL_GUEST_UID || profile.isBanned) return;
+  try {
+    await updateDoc(doc(db, 'profiles', profile.uid), {
+      lastSeenMs: Date.now(),
+      lastMode: mode.slice(0, 32) || 'lobby',
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking presence update
+  }
+}
+
+export async function fetchAllFirebaseProfilesAdmin(): Promise<PlayerProfile[]> {
+  const path = 'profiles';
+  try {
+    const q = query(collection(db, 'profiles'), orderBy('updatedAt', 'desc'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => docToProfile(d.data() as Record<string, unknown>, d.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function updatePlayerProfileAdmin(
+  targetUid: string,
+  nextProfile: PlayerProfile,
+): Promise<PlayerProfile> {
+  const path = `profiles/${targetUid}`;
+  const safe = toFirestoreProfileFields({ ...nextProfile, uid: targetUid });
+  try {
+    await updateDoc(doc(db, 'profiles', targetUid), {
+      displayName: safe.displayName,
+      titleTag: safe.titleTag,
+      avatarId: safe.avatarId,
+      isPublic: safe.isPublic,
+      rating: safe.rating,
+      matchesPlayed: safe.matchesPlayed,
+      matchesWon: safe.matchesWon,
+      matchesLost: safe.matchesLost,
+      kills: safe.kills,
+      deaths: safe.deaths,
+      clashesPlayed: safe.clashesPlayed,
+      clashesWon: safe.clashesWon,
+      clashesParried: safe.clashesParried,
+      totalDamageDealt: safe.totalDamageDealt,
+      totalDamageBlocked: safe.totalDamageBlocked,
+      totalHealed: safe.totalHealed,
+      biggestRoll: safe.biggestRoll,
+      bestWinStreak: safe.bestWinStreak,
+      currentWinStreak: safe.currentWinStreak,
+      coinTossWins: safe.coinTossWins,
+      coinTossTotal: safe.coinTossTotal,
+      favoriteSkill: safe.favoriteSkill,
+      unlockedBadges: safe.unlockedBadges,
+      isBanned: safe.isBanned,
+      banReason: safe.banReason,
+      adminNote: safe.adminNote,
+      updatedAt: serverTimestamp(),
+    });
+    return { ...nextProfile, ...safe };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePlayerProfileAdmin(targetUid: string): Promise<void> {
+  const path = `profiles/${targetUid}`;
+  try {
+    await deleteDoc(doc(db, 'profiles', targetUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchArenaGlobalConfig(): Promise<ArenaGlobalConfig> {
+  const path = 'arenaConfig/global';
+  try {
+    const snap = await getDoc(doc(db, 'arenaConfig', 'global'));
+    if (!snap.exists()) return DEFAULT_ARENA_GLOBAL_CONFIG;
+    return sanitizeArenaGlobalConfig(snap.data() as Partial<ArenaGlobalConfig>);
+  } catch (error) {
+    console.warn(`Unable to load ${path}:`, error);
+    return DEFAULT_ARENA_GLOBAL_CONFIG;
+  }
+}
+
+export async function saveArenaGlobalConfig(
+  cfg: Partial<ArenaGlobalConfig>,
+  adminEmail: string,
+): Promise<ArenaGlobalConfig> {
+  const path = 'arenaConfig/global';
+  const safe = sanitizeArenaGlobalConfig({
+    ...cfg,
+    updatedBy: adminEmail.slice(0, 80),
+    updatedAtMs: Date.now(),
+  });
+  try {
+    await setDoc(doc(db, 'arenaConfig', 'global'), {
+      announcementBanner: safe.announcementBanner,
+      maintenanceMode: safe.maintenanceMode,
+      allowGuestCloudSync: safe.allowGuestCloudSync,
+      defaultMaxHealth: safe.defaultMaxHealth,
+      defaultStartingCredits: safe.defaultStartingCredits,
+      defaultCreditsPerTurn: safe.defaultCreditsPerTurn,
+      defaultTargetWins: safe.defaultTargetWins,
+      updatedBy: safe.updatedBy,
+      updatedAtMs: safe.updatedAtMs,
+      updatedAt: serverTimestamp(),
+    });
+    return safe;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

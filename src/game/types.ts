@@ -23,6 +23,7 @@ export type TurnPhase =
   | 'shop_roll'
   | 'shop_buy'
   | 'attack_select'
+  | 'clash_roll'
   | 'clash_result'
   | 'round_over'
   | 'match_over';
@@ -209,6 +210,8 @@ export interface GameState {
   selectedAttacks: Record<SeatId, string>;
   selectedHands: Record<SeatId, HandLoadout>;
   readyForClash: Record<SeatId, boolean>;
+  clashRollSeat: SeatId;
+  clashRolls: Record<SeatId, DiceRollOutcome | null>;
   lastClash: ClashOutcome | null;
   lastActionSummary: string;
   roundWinner: SeatId | null;

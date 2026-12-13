@@ -40,13 +40,20 @@ export const TITLE_TAGS = [
   'Grand Tactician',
 ] as const;
 
+export const ADMIN_EMAIL = 'minecraft132985@gmail.com';
+
+export function isAdminEmail(email?: string | null, emailVerified?: boolean): boolean {
+  if (!email || !emailVerified) return false;
+  return email.trim().toLowerCase() === ADMIN_EMAIL;
+}
+
 export interface PlayerProfile {
   uid: string;
   displayName: string;
   titleTag: string;
   avatarId: AvatarId;
   accountType: AccountType;
-  isPublic: true;
+  isPublic: boolean;
   rating: number;
   matchesPlayed: number;
   matchesWon: number;
@@ -66,6 +73,49 @@ export interface PlayerProfile {
   coinTossTotal: number;
   favoriteSkill: string;
   unlockedBadges: string[];
+  isBanned?: boolean;
+  banReason?: string;
+  adminNote?: string;
+  lastSeenMs?: number;
+  lastMode?: string;
+}
+
+export interface ArenaGlobalConfig {
+  announcementBanner: string;
+  maintenanceMode: boolean;
+  allowGuestCloudSync: boolean;
+  defaultMaxHealth: number;
+  defaultStartingCredits: number;
+  defaultCreditsPerTurn: number;
+  defaultTargetWins: number;
+  updatedBy: string;
+  updatedAtMs: number;
+}
+
+export const DEFAULT_ARENA_GLOBAL_CONFIG: ArenaGlobalConfig = {
+  announcementBanner: '',
+  maintenanceMode: false,
+  allowGuestCloudSync: true,
+  defaultMaxHealth: 30,
+  defaultStartingCredits: 3,
+  defaultCreditsPerTurn: 3,
+  defaultTargetWins: 3,
+  updatedBy: '',
+  updatedAtMs: 0,
+};
+
+export function sanitizeArenaGlobalConfig(input: Partial<ArenaGlobalConfig>): ArenaGlobalConfig {
+  return {
+    announcementBanner: String(input.announcementBanner ?? '').trim().slice(0, 180),
+    maintenanceMode: Boolean(input.maintenanceMode),
+    allowGuestCloudSync: input.allowGuestCloudSync !== false,
+    defaultMaxHealth: Math.max(20, Math.min(200, Math.round(Number(input.defaultMaxHealth ?? 30)))),
+    defaultStartingCredits: Math.max(0, Math.min(20, Math.round(Number(input.defaultStartingCredits ?? 3)))),
+    defaultCreditsPerTurn: Math.max(1, Math.min(10, Math.round(Number(input.defaultCreditsPerTurn ?? 3)))),
+    defaultTargetWins: Math.max(1, Math.min(10, Math.round(Number(input.defaultTargetWins ?? 3)))),
+    updatedBy: String(input.updatedBy ?? '').trim().slice(0, 80),
+    updatedAtMs: Math.max(0, Math.round(Number(input.updatedAtMs ?? Date.now()))),
+  };
 }
 
 export interface MatchHistoryEntry {
@@ -237,6 +287,11 @@ export function createDefaultProfile(params: {
     coinTossTotal: 0,
     favoriteSkill: '0.0',
     unlockedBadges: [],
+    isBanned: false,
+    banReason: '',
+    adminNote: '',
+    lastSeenMs: Date.now(),
+    lastMode: 'lobby',
   };
 }
 

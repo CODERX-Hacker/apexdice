@@ -1,8 +1,32 @@
 import React, { useState } from 'react';
 import { User } from 'firebase/auth';
-import { Check, Copy, Link2, LogIn, LogOut, PlusCircle, Wifi, X } from 'lucide-react';
+import {
+  Ban,
+  Check,
+  Copy,
+  ExternalLink,
+  Link2,
+  LogIn,
+  LogOut,
+  PlusCircle,
+  UserCheck,
+  Wifi,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { MatchConfig, SeatId } from '../game/types';
-import { createOnlineRoom, joinOnlineRoom, normalizeRoomCode } from '../services/roomService';
+import {
+  formatGoogleAuthError,
+  getFirebaseAuthConsoleUrl,
+  isRedirectInitiatedError,
+  tryCloudAnonymousSync,
+} from '../services/profileService';
+import {
+  createOnlineRoom,
+  formatRoomServiceError,
+  joinOnlineRoom,
+  normalizeRoomCode,
+} from '../services/roomService';
 
 interface OnlineRoomModalProps {
   open: boolean;
@@ -10,6 +34,10 @@ interface OnlineRoomModalProps {
   authLoading: boolean;
   config: MatchConfig;
   initialJoinCode?: string;
+  isBanned?: boolean;
+  banReason?: string;
+  maintenanceMode?: boolean;
+  isAdmin?: boolean;
   onClose: () => void;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -23,6 +51,10 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
   authLoading,
   config,
   initialJoinCode = '',
+  isBanned = false,
+  banReason = '',
+  maintenanceMode = false,
+  isAdmin = false,
   onClose,
   onSignIn,
   onSignOut,
@@ -33,21 +65,30 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
   const [displayName, setDisplayName] = useState(user?.displayName?.split(' ')[0] ?? '');
   const [joinCode, setJoinCode] = useState(normalizeRoomCode(initialJoinCode));
   const [busy, setBusy] = useState(false);
+  const [guestBusy, setGuestBusy] = useState(false);
   const [error, setError] = useState('');
   const [copiedHelp, setCopiedHelp] = useState(false);
 
   if (!open) return null;
 
-  const effectiveName = (displayName.trim() || user?.displayName?.split(' ')[0] || 'Duelist').slice(0, 40);
+  const effectiveName = (
+    displayName.trim() ||
+    user?.displayName?.split(' ')[0] ||
+    (user?.isAnonymous ? `Guest_${user.uid.slice(0, 4).toUpperCase()}` : 'Duelist')
+  ).slice(0, 40);
+
+  const blockedByMaintenance = maintenanceMode && !isAdmin;
+  const blockedFromPlaying = isBanned || blockedByMaintenance;
 
   const handleCreate = async () => {
+    if (blockedFromPlaying) return;
     setError('');
     setBusy(true);
     try {
       const res = await createOnlineRoom(config, effectiveName);
       onRoomEntered(res.code, res.seat);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create room right now.');
+      setError(formatRoomServiceError(err));
     } finally {
       setBusy(false);
     }
@@ -55,13 +96,14 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (blockedFromPlaying) return;
     setError('');
     setBusy(true);
     try {
       const res = await joinOnlineRoom(joinCode, effectiveName);
       onRoomEntered(res.code, res.seat);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to join room.');
+      setError(formatRoomServiceError(err));
     } finally {
       setBusy(false);
     }
@@ -72,7 +114,27 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
     try {
       await onSignIn();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in was canceled or blocked.');
+      if (isRedirectInitiatedError(err)) return;
+      setError(formatGoogleAuthError(err));
+    }
+  };
+
+  const handleCloudGuestClick = async () => {
+    setError('');
+    setGuestBusy(true);
+    try {
+      await tryCloudAnonymousSync();
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/admin-restricted-operation' || code === 'auth/operation-not-allowed') {
+        setError(
+          'Cloud Guest Sign-In is disabled in Firebase Console. Use "Sign in with Google" above, or enable Anonymous Sign-In under Authentication → Sign-in method.',
+        );
+      } else {
+        setError(formatGoogleAuthError(err));
+      }
+    } finally {
+      setGuestBusy(false);
     }
   };
 
@@ -105,37 +167,90 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
         <div className="p-5 space-y-5">
           {authLoading ? (
             <p className="text-sm text-slate-600">Checking connection...</p>
-          ) : !user || user.isAnonymous ? (
+          ) : !user ? (
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
               <p className="text-sm text-slate-700 leading-relaxed">
-                {user?.isAnonymous
-                  ? 'You are currently signed in as a Guest. Upgrade your Guest session to a Google account to host or join live online rooms (all your Guest K/D & MMR stats carry over automatically!).'
-                  : 'Sign in with Google to host or join live real-time rooms via a 6-character code. Matches sync directly through Firebase Firestore.'}
+                Sign in with <strong>Google</strong> or as an <strong>Online Guest</strong> to host
+                or join live multiplayer rooms via 6-character code.
               </p>
-              <button
-                type="button"
-                onClick={handleSignInClick}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
-              >
-                <LogIn className="w-4 h-4" aria-hidden="true" />
-                {user?.isAnonymous ? 'Upgrade Guest to Google' : 'Sign in with Google'}
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  data-testid="online-google-signin-btn"
+                  onClick={handleSignInClick}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
+                >
+                  <LogIn className="w-4 h-4" aria-hidden="true" />
+                  Sign in with Google
+                </button>
+                <button
+                  type="button"
+                  data-testid="online-guest-signin-btn"
+                  disabled={guestBusy}
+                  onClick={() => void handleCloudGuestClick()}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-bold text-sm transition-colors cursor-pointer"
+                >
+                  <UserCheck className="w-4 h-4" aria-hidden="true" />
+                  {guestBusy ? 'Connecting...' : 'Online Guest'}
+                </button>
+              </div>
             </div>
           ) : (
             <>
               <div className="flex items-center justify-between gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5">
                 <span className="text-slate-700 truncate">
-                  Signed in as <strong className="text-slate-900">{user.displayName || 'Player'}</strong>
+                  Signed in as{' '}
+                  <strong className="text-slate-900">
+                    {user.isAnonymous ? effectiveName : user.displayName || 'Player'}
+                  </strong>{' '}
+                  <span className="font-mono text-[11px] text-slate-500">
+                    ({user.isAnonymous ? 'Guest' : 'Google'})
+                  </span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void onSignOut()}
-                  className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                  Sign out
-                </button>
+                <div className="flex items-center gap-3 shrink-0">
+                  {user.isAnonymous && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSignInClick()}
+                      className="text-amber-700 hover:text-amber-600 font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      Link Google
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void onSignOut()}
+                    className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                    Sign out
+                  </button>
+                </div>
               </div>
+
+              {isBanned && (
+                <div className="rounded-xl bg-rose-50 border-2 border-rose-300 px-3.5 py-3 text-xs text-rose-800 flex items-start gap-2">
+                  <Ban className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" aria-hidden="true" />
+                  <div>
+                    <div className="font-bold">Account Suspended</div>
+                    <p className="mt-0.5">
+                      {banReason || 'Online room access has been restricted by an Arena Administrator.'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {blockedByMaintenance && !isBanned && (
+                <div className="rounded-xl bg-amber-50 border-2 border-amber-300 px-3.5 py-3 text-xs text-amber-900 flex items-start gap-2">
+                  <Wrench className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" aria-hidden="true" />
+                  <div>
+                    <div className="font-bold">Online Arena Maintenance</div>
+                    <p className="mt-0.5">
+                      Online rooms are temporarily paused by the administrator. Offline modes remain playable.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               <label className="block space-y-1.5">
                 <span className="text-xs font-semibold text-slate-600">Table Nickname</span>
@@ -144,7 +259,7 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
                   maxLength={32}
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder={user.displayName?.split(' ')[0] || 'Duelist'}
+                  placeholder={effectiveName}
                   className="w-full px-3.5 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-amber-500"
                 />
               </label>
@@ -202,9 +317,10 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
 
                   <button
                     type="button"
-                    disabled={busy}
+                    data-testid="create-room-submit-btn"
+                    disabled={busy || blockedFromPlaying}
                     onClick={() => void handleCreate()}
-                    className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-200 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-200 disabled:text-slate-400 text-slate-950 font-bold text-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
                   >
                     <PlusCircle className="w-4 h-4" aria-hidden="true" />
                     {busy ? 'Creating Live Room...' : 'Generate 6-Character Room Code'}
@@ -218,6 +334,7 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
                     </span>
                     <input
                       type="text"
+                      data-testid="join-room-code-input"
                       value={joinCode}
                       onChange={(e) => setJoinCode(normalizeRoomCode(e.target.value))}
                       placeholder="e.g. K7M9XP"
@@ -228,7 +345,8 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
                   </label>
                   <button
                     type="submit"
-                    disabled={busy || joinCode.length < 6}
+                    data-testid="join-room-submit-btn"
+                    disabled={busy || joinCode.length < 6 || blockedFromPlaying}
                     className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
                   >
                     {busy ? 'Connecting to Room...' : 'Join Online Match'}
@@ -239,8 +357,23 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
           )}
 
           {error && (
-            <div className="rounded-lg bg-rose-50 border border-rose-300 px-3.5 py-2.5 text-xs text-rose-700 font-medium">
-              {error}
+            <div
+              role="alert"
+              data-testid="online-room-error"
+              className="rounded-lg bg-rose-50 border border-rose-300 px-3.5 py-2.5 text-xs text-rose-700 font-medium space-y-1.5"
+            >
+              <div>{error}</div>
+              {(error.includes('Authorized domains') || error.includes('Anonymous Sign-In')) && (
+                <a
+                  href={getFirebaseAuthConsoleUrl()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-amber-800 hover:text-amber-950 font-bold underline underline-offset-2"
+                >
+                  Open Firebase Authentication Settings
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </a>
+              )}
             </div>
           )}
 

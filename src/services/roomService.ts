@@ -1,8 +1,13 @@
 import {
+  collection,
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
+  limit,
   onSnapshot,
+  orderBy,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -21,6 +26,7 @@ import {
   ClashOutcome,
   CoinSide,
   CoinTossState,
+  DiceRollOutcome,
   GameState,
   HandClashSnapshot,
   HandLoadout,
@@ -76,6 +82,11 @@ export interface OnlineRoomData {
   selectedAttacks: { p1: string; p2: string };
   selectedHands: { p1: HandLoadout; p2: HandLoadout };
   readyForClash: { p1: boolean; p2: boolean };
+  clashRollSeat?: SeatId;
+  clashRolls?: {
+    p1: Record<string, unknown>;
+    p2: Record<string, unknown>;
+  };
   lastActionSummary: string;
   lastClash: Record<string, unknown>;
 }
@@ -89,6 +100,30 @@ export function normalizeRoomCode(raw: string): string {
 
 export function isValidRoomCode(code: string): boolean {
   return ROOM_CODE_REGEX.test(code);
+}
+
+export function formatRoomServiceError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  let inner = raw;
+  try {
+    const parsed = JSON.parse(raw) as { error?: string };
+    if (parsed && typeof parsed.error === 'string') {
+      inner = parsed.error;
+    }
+  } catch {
+    // Plain error string
+  }
+  const lower = inner.toLowerCase();
+  if (lower.includes('permission') || lower.includes('insufficient')) {
+    return 'Room access was denied by security rules. Please ensure you are signed in (Google or Guest), not suspended, and entering a valid open 6-character room code.';
+  }
+  if (lower.includes('offline') || lower.includes('unavailable')) {
+    return 'Unable to reach Firebase right now. Please check your internet connection and try again.';
+  }
+  if (inner.trim().length > 0 && !inner.trim().startsWith('{')) {
+    return inner;
+  }
+  return 'Unable to connect to the online room right now. Please try again.';
 }
 
 export function generateRoomCode(): string {
@@ -134,6 +169,48 @@ function toPlayerPayload(p: PlayerState): OnlineRoomPlayerPayload {
     streak: Math.max(0, Math.min(99, Math.round(p.streak))),
     attacks: p.attacks.slice(0, 25).map((a) => ({ code: a.code, level: Math.min(2, a.level) as AttackLevel })),
     activeSkills: safeActive,
+  };
+}
+
+function toClashRollPayload(roll: DiceRollOutcome | null): Record<string, unknown> {
+  if (!roll) return {};
+  return {
+    attackCode: roll.attackCode.slice(0, 10),
+    attackName: roll.attackName.slice(0, 60),
+    level: Math.min(2, Math.max(1, roll.level)),
+    baseDice: roll.baseDice.slice(0, 10),
+    bonusDice: roll.bonusDice.slice(0, 10),
+    flatBonus: Math.max(0, Math.min(50, Math.round(roll.flatBonus))),
+    rawDamage: Math.max(0, Math.min(500, Math.round(roll.rawDamage))),
+    healed: Math.max(0, Math.min(250, Math.round(roll.healed))),
+    creditsGained: Math.max(0, Math.min(50, Math.round(roll.creditsGained))),
+    breakdown: roll.breakdown.slice(0, 240),
+  };
+}
+
+function fromClashRollPayload(
+  seat: SeatId,
+  raw?: Record<string, unknown> | null,
+): DiceRollOutcome | null {
+  if (!raw || typeof raw.attackCode !== 'string' || !raw.attackCode) return null;
+  const rawDamage = Number(raw.rawDamage ?? 0);
+  return {
+    actorSeat: seat,
+    attackCode: String(raw.attackCode),
+    attackName: String(raw.attackName ?? ''),
+    level: Math.min(2, Math.max(1, Number(raw.level) || 1)) as AttackLevel,
+    dieSides: 6,
+    baseDice: Array.isArray(raw.baseDice) ? (raw.baseDice as number[]) : [],
+    bonusDice: Array.isArray(raw.bonusDice) ? (raw.bonusDice as number[]) : [],
+    rerolledDice: [],
+    pairDoubled: false,
+    flatBonus: Number(raw.flatBonus ?? 0),
+    rawDamage,
+    totalDamage: rawDamage,
+    healed: Number(raw.healed ?? 0),
+    poisonApplied: 0,
+    creditsGained: Number(raw.creditsGained ?? 0),
+    breakdown: String(raw.breakdown ?? ''),
   };
 }
 
@@ -405,6 +482,11 @@ export function roomToGameState(room: OnlineRoomData, previous?: GameState | nul
     selectedAttacks: room.selectedAttacks ?? { p1: p1Hands.left, p2: p2Hands.left },
     selectedHands: { p1: p1Hands, p2: p2Hands },
     readyForClash: room.readyForClash ?? { p1: false, p2: false },
+    clashRollSeat: room.clashRollSeat ?? 'p1',
+    clashRolls: {
+      p1: fromClashRollPayload('p1', room.clashRolls?.p1) ?? lastClash?.p1Roll ?? null,
+      p2: fromClashRollPayload('p2', room.clashRolls?.p2) ?? lastClash?.p2Roll ?? null,
+    },
     lastClash,
     lastActionSummary: room.lastActionSummary,
     roundWinner,
@@ -420,7 +502,7 @@ export async function createOnlineRoom(
   displayName: string,
 ): Promise<{ code: string; seat: SeatId }> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Sign in with Google to create an online room.');
+  if (!user) throw new Error('Sign in with Google or Play as Guest first to create an online room.');
 
   const config = sanitizeMatchConfig(rawConfig);
   const hostName = displayName.trim().slice(0, 40) || 'Player 1';
@@ -458,6 +540,8 @@ export async function createOnlineRoom(
       selectedAttacks: { p1: '0.0', p2: '0.0' },
       selectedHands: initial.selectedHands,
       readyForClash: { p1: false, p2: false },
+      clashRollSeat: 'p1',
+      clashRolls: { p1: {}, p2: {} },
       lastActionSummary: `Room ${code} created. Share the code for Player 2 to join!`,
       lastClash: {},
       createdAt: serverTimestamp(),
@@ -474,7 +558,7 @@ export async function joinOnlineRoom(
   displayName: string,
 ): Promise<{ code: string; seat: SeatId }> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Sign in with Google to join an online room.');
+  if (!user) throw new Error('Sign in with Google or Play as Guest first to join an online room.');
 
   const code = normalizeRoomCode(rawCode);
   if (!isValidRoomCode(code)) {
@@ -564,6 +648,11 @@ export async function pushRoomGameState(code: string, nextState: GameState): Pro
       selectedAttacks: nextState.selectedAttacks,
       selectedHands: nextState.selectedHands,
       readyForClash: nextState.readyForClash,
+      clashRollSeat: nextState.clashRollSeat,
+      clashRolls: {
+        p1: toClashRollPayload(nextState.clashRolls.p1),
+        p2: toClashRollPayload(nextState.clashRolls.p2),
+      },
       lastActionSummary: nextState.lastActionSummary.slice(0, 300),
       lastClash: toLastClashPayload(nextState.lastClash),
       updatedAt: serverTimestamp(),
@@ -590,6 +679,45 @@ export async function forfeitOnlineRoom(code: string, forfeitingSeat: SeatId): P
 }
 
 export async function cancelWaitingRoom(code: string): Promise<void> {
+  const path = `rooms/${code}`;
+  try {
+    await deleteDoc(doc(db, 'rooms', code));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchAllRoomsAdmin(): Promise<OnlineRoomData[]> {
+  const path = 'rooms';
+  try {
+    const q = query(collection(db, 'rooms'), orderBy('updatedAt', 'desc'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as OnlineRoomData);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function forceEndRoomAdmin(
+  code: string,
+  winnerSeat: 'p1' | 'p2' | 'none',
+  reason = 'Match closed by Arena Administrator.',
+): Promise<void> {
+  const path = `rooms/${code}`;
+  try {
+    await updateDoc(doc(db, 'rooms', code), {
+      status: 'finished',
+      winnerSeat,
+      phase: 'match_over',
+      lastActionSummary: reason.slice(0, 300),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteRoomAdmin(code: string): Promise<void> {
   const path = `rooms/${code}`;
   try {
     await deleteDoc(doc(db, 'rooms', code));

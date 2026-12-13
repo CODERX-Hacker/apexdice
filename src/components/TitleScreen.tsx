@@ -3,21 +3,32 @@ import {
   BookOpen,
   Bot,
   Crown,
+  ExternalLink,
   GraduationCap,
   LogIn,
+  Megaphone,
+  Shield,
   SlidersHorizontal,
   UserCheck,
   Users,
   Wifi,
+  Wrench,
+  X,
 } from 'lucide-react';
 import { formatKdRatio, getArenaRankFromRating, PlayerProfile } from '../game/profileStats';
 import { AiDifficulty } from '../game/types';
+import { getFirebaseAuthConsoleUrl } from '../services/profileService';
 import { AvatarEmblem } from './AvatarEmblem';
 
 interface TitleScreenProps {
   aiDifficulty: AiDifficulty;
   profile: PlayerProfile | null;
   authBusy: boolean;
+  authError?: string;
+  isAdmin?: boolean;
+  announcementBanner?: string;
+  maintenanceMode?: boolean;
+  onDismissAuthError?: () => void;
   onChangeAiDifficulty: (diff: AiDifficulty) => void;
   onGuestLogin: () => Promise<void>;
   onGoogleLogin: () => Promise<void>;
@@ -28,14 +39,20 @@ interface TitleScreenProps {
   onOpenOnline: () => void;
   onOpenCustom: () => void;
   onOpenGuide: () => void;
+  onOpenAdmin?: () => void;
 }
 
-const TITLE_BG_SRC = '/src/assets/images/title_arena_bg_1797080699393.jpg';
+const TITLE_BG_SRC = './src/assets/images/title_arena_bg_1797080699393.jpg';
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   aiDifficulty,
   profile,
   authBusy,
+  authError = '',
+  isAdmin = false,
+  announcementBanner = '',
+  maintenanceMode = false,
+  onDismissAuthError,
   onChangeAiDifficulty,
   onGuestLogin,
   onGoogleLogin,
@@ -46,6 +63,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenOnline,
   onOpenCustom,
   onOpenGuide,
+  onOpenAdmin,
 }) => {
   const [imgError, setImgError] = useState(false);
 
@@ -121,6 +139,27 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </p>
           </div>
 
+          {announcementBanner && (
+            <div className="rounded-lg bg-amber-500/15 border border-amber-400/40 px-3.5 py-2 text-xs text-amber-200 flex items-center gap-2">
+              <Megaphone className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+              <span>{announcementBanner}</span>
+            </div>
+          )}
+
+          {maintenanceMode && (
+            <div className="rounded-lg bg-slate-900/90 border border-amber-400/35 px-3.5 py-2 text-xs text-amber-200 flex items-center gap-2">
+              <Wrench className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+              <span>Online multiplayer rooms are paused for maintenance. Offline modes remain open.</span>
+            </div>
+          )}
+
+          {profile?.isBanned && (
+            <div className="rounded-lg bg-rose-950/85 border border-rose-400/45 px-3.5 py-2 text-xs text-rose-100">
+              <strong>Account Suspended:</strong>{' '}
+              {profile.banReason || 'Online features are currently disabled by an Arena Administrator.'}
+            </div>
+          )}
+
           {/* Duelist Identity / Guest Login / K/D Career Strip */}
           <section
             aria-label="Duelist Account and K/D Career"
@@ -183,9 +222,42 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A3530] hover:bg-[#234740] border border-[#F1ECE1]/15 text-xs font-semibold text-[#F6F1E5] transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    Google Sign-In
+                    {authBusy ? 'Signing in...' : 'Google Sign-In'}
                   </button>
                 </div>
+              </div>
+            )}
+
+            {authError && (
+              <div
+                role="alert"
+                data-testid="title-auth-error"
+                className="mt-2.5 rounded-lg bg-rose-950/75 border border-rose-400/35 px-3 py-2 text-xs text-rose-100 space-y-1.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="leading-relaxed">{authError}</span>
+                  {onDismissAuthError && (
+                    <button
+                      type="button"
+                      onClick={onDismissAuthError}
+                      aria-label="Dismiss sign-in notice"
+                      className="text-rose-200 hover:text-white p-0.5 shrink-0 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+                {authError.includes('Authorized domains') && (
+                  <a
+                    href={getFirebaseAuthConsoleUrl()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold underline underline-offset-2"
+                  >
+                    Open Firebase Authorized Domains
+                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  </a>
+                )}
               </div>
             )}
           </section>
@@ -297,6 +369,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <Crown className="w-4 h-4 text-amber-400/90" aria-hidden="true" />
               Leaderboard
             </button>
+            {isAdmin && onOpenAdmin && (
+              <>
+                <span className="text-[#4F6860]" aria-hidden="true">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  data-testid="title-admin-btn"
+                  onClick={onOpenAdmin}
+                  className="inline-flex items-center gap-1.5 text-amber-300 hover:text-amber-200 transition-colors cursor-pointer font-bold whitespace-nowrap"
+                >
+                  <Shield className="w-4 h-4 text-amber-400" aria-hidden="true" />
+                  Admin Panel
+                </button>
+              </>
+            )}
           </div>
         </div>
       </main>

@@ -1,0 +1,1030 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { User } from 'firebase/auth';
+import {
+  Activity,
+  Ban,
+  CheckCircle2,
+  Crown,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Settings,
+  Shield,
+  Sliders,
+  Trash2,
+  UserCheck,
+  Users,
+  Wifi,
+  X,
+} from 'lucide-react';
+import {
+  ArenaGlobalConfig,
+  AVATAR_OPTIONS,
+  AvatarId,
+  formatKdRatio,
+  isAdminEmail,
+  PlayerProfile,
+  sanitizeArenaGlobalConfig,
+  TITLE_TAGS,
+} from '../game/profileStats';
+import {
+  deletePlayerProfileAdmin,
+  fetchAllFirebaseProfilesAdmin,
+  saveArenaGlobalConfig,
+  updatePlayerProfileAdmin,
+} from '../services/profileService';
+import {
+  deleteRoomAdmin,
+  fetchAllRoomsAdmin,
+  forceEndRoomAdmin,
+  OnlineRoomData,
+} from '../services/roomService';
+import { AvatarEmblem } from './AvatarEmblem';
+
+interface AdminPanelModalProps {
+  open: boolean;
+  user: User | null;
+  globalConfig: ArenaGlobalConfig;
+  onClose: () => void;
+  onGlobalConfigUpdated: (cfg: ArenaGlobalConfig) => void;
+  onRefreshMyProfile?: () => void;
+}
+
+type AdminTab = 'players' | 'rooms' | 'settings';
+type AccountFilter = 'all' | 'google' | 'guest' | 'banned';
+
+function formatLastSeen(lastSeenMs?: number): string {
+  if (!lastSeenMs || lastSeenMs <= 0) return 'Offline';
+  const diffSec = Math.max(0, Math.floor((Date.now() - lastSeenMs) / 1000));
+  if (diffSec < 120) return 'Live now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
+  open,
+  user,
+  globalConfig,
+  onClose,
+  onGlobalConfigUpdated,
+  onRefreshMyProfile,
+}) => {
+  const [tab, setTab] = useState<AdminTab>('players');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+
+  const [players, setPlayers] = useState<PlayerProfile[]>([]);
+  const [rooms, setRooms] = useState<OnlineRoomData[]>([]);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<AccountFilter>('all');
+
+  const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  const [draftProfile, setDraftProfile] = useState<PlayerProfile | null>(null);
+  const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
+  const [confirmDeleteRoom, setConfirmDeleteRoom] = useState<string | null>(null);
+
+  const [draftConfig, setDraftConfig] = useState<ArenaGlobalConfig>(globalConfig);
+
+  const authorized = isAdminEmail(user?.email, user?.emailVerified);
+
+  useEffect(() => {
+    setDraftConfig(globalConfig);
+  }, [globalConfig]);
+
+  const loadAdminData = useCallback(async () => {
+    if (!authorized) return;
+    setLoading(true);
+    setError('');
+    try {
+      const [fetchedPlayers, fetchedRooms] = await Promise.all([
+        fetchAllFirebaseProfilesAdmin(),
+        fetchAllRoomsAdmin(),
+      ]);
+      setPlayers(fetchedPlayers);
+      setRooms(fetchedRooms);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load Firebase admin records.');
+    } finally {
+      setLoading(false);
+    }
+  }, [authorized]);
+
+  useEffect(() => {
+    if (open && authorized) {
+      void loadAdminData();
+    }
+  }, [authorized, loadAdminData, open]);
+
+  const openEditor = (p: PlayerProfile) => {
+    setSelectedUid(p.uid);
+    setDraftProfile({ ...p });
+    setConfirmDeleteUid(null);
+    setNotice('');
+    setError('');
+  };
+
+  const filteredPlayers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return players.filter((p) => {
+      if (filter === 'google' && p.accountType !== 'google') return false;
+      if (filter === 'guest' && p.accountType !== 'guest') return false;
+      if (filter === 'banned' && !p.isBanned) return false;
+      if (!q) return true;
+      return (
+        p.displayName.toLowerCase().includes(q) ||
+        p.uid.toLowerCase().includes(q) ||
+        p.titleTag.toLowerCase().includes(q)
+      );
+    });
+  }, [filter, players, search]);
+
+  const counts = useMemo(() => {
+    const total = players.length;
+    const google = players.filter((p) => p.accountType === 'google').length;
+    const guest = players.filter((p) => p.accountType === 'guest').length;
+    const banned = players.filter((p) => p.isBanned).length;
+    const live = players.filter((p) => p.lastSeenMs && Date.now() - p.lastSeenMs < 180_000).length;
+    return { total, google, guest, banned, live };
+  }, [players]);
+
+  const handleSavePlayer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftProfile) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const updated = await updatePlayerProfileAdmin(draftProfile.uid, draftProfile);
+      setPlayers((prev) => prev.map((p) => (p.uid === updated.uid ? updated : p)));
+      setDraftProfile(updated);
+      setNotice(`Saved Firebase changes for ${updated.displayName}.`);
+      if (updated.uid === user?.uid) onRefreshMyProfile?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save player update.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetPlayerStats = () => {
+    if (!draftProfile) return;
+    setDraftProfile({
+      ...draftProfile,
+      rating: 1000,
+      matchesPlayed: 0,
+      matchesWon: 0,
+      matchesLost: 0,
+      kills: 0,
+      deaths: 0,
+      clashesPlayed: 0,
+      clashesWon: 0,
+      clashesParried: 0,
+      totalDamageDealt: 0,
+      totalDamageBlocked: 0,
+      totalHealed: 0,
+      biggestRoll: 0,
+      bestWinStreak: 0,
+      currentWinStreak: 0,
+      coinTossWins: 0,
+      coinTossTotal: 0,
+      unlockedBadges: [],
+    });
+  };
+
+  const handleDeletePlayer = async (uid: string) => {
+    setSaving(true);
+    setError('');
+    try {
+      await deletePlayerProfileAdmin(uid);
+      setPlayers((prev) => prev.filter((p) => p.uid !== uid));
+      if (selectedUid === uid) {
+        setSelectedUid(null);
+        setDraftProfile(null);
+      }
+      setConfirmDeleteUid(null);
+      setNotice('Player profile removed from Firestore.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete player profile.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleForceEndRoom = async (code: string, winner: 'p1' | 'p2' | 'none') => {
+    setSaving(true);
+    setError('');
+    try {
+      await forceEndRoomAdmin(code, winner);
+      setRooms((prev) =>
+        prev.map((r) =>
+          r.code === code ? { ...r, status: 'finished', winnerSeat: winner, phase: 'match_over' } : r,
+        ),
+      );
+      setNotice(`Room ${code} marked finished (winner: ${winner}).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to close room.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteRoom = async (code: string) => {
+    setSaving(true);
+    setError('');
+    try {
+      await deleteRoomAdmin(code);
+      setRooms((prev) => prev.filter((r) => r.code !== code));
+      setConfirmDeleteRoom(null);
+      setNotice(`Room ${code} deleted from Firestore.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete room.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.email) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const saved = await saveArenaGlobalConfig(
+        sanitizeArenaGlobalConfig(draftConfig),
+        user.email,
+      );
+      setDraftConfig(saved);
+      onGlobalConfigUpdated(saved);
+      setNotice('Global arena settings saved & published to all players.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save global settings.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!open) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Arena Admin Control Panel"
+      data-testid="admin-panel-modal"
+      className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+    >
+      <div className="w-full max-w-5xl rounded-2xl bg-white border-2 border-slate-300 shadow-2xl overflow-hidden text-slate-900 my-auto max-h-[92vh] flex flex-col">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 bg-slate-900 text-white border-b border-slate-800 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <Shield className="w-5 h-5 text-amber-400" aria-hidden="true" />
+            <div>
+              <h2 className="font-display text-lg sm:text-xl font-bold leading-tight">
+                Arena Admin Control Panel
+              </h2>
+              <p className="text-xs font-mono text-slate-400">
+                Manage Firebase Google &amp; Guest Players, Live Rooms &amp; Global Rules
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadAdminData()}
+              disabled={loading || !authorized}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close admin panel"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {!authorized ? (
+          <div className="p-8 text-center space-y-2">
+            <Shield className="w-10 h-10 text-rose-500 mx-auto" />
+            <h3 className="font-display text-lg font-bold">Administrator Access Required</h3>
+            <p className="text-sm text-slate-600 max-w-md mx-auto">
+              Sign in with the verified Arena Administrator Google account to inspect or control
+              Firebase players, online rooms, and global configuration.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Navigation Tabs */}
+            <div className="px-5 pt-3 pb-2 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setTab('players')}
+                  data-testid="admin-tab-players"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                    tab === 'players'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  <Users className="w-4 h-4" />
+                  Firebase Players ({counts.total})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('rooms')}
+                  data-testid="admin-tab-rooms"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                    tab === 'rooms'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  <Wifi className="w-4 h-4" />
+                  Online Rooms ({rooms.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('settings')}
+                  data-testid="admin-tab-settings"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                    tab === 'settings'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  <Settings className="w-4 h-4" />
+                  Global Config
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-600">
+                <span className="px-2 py-1 rounded bg-emerald-100 text-emerald-800 font-bold">
+                  {counts.live} Live
+                </span>
+                <span className="px-2 py-1 rounded bg-amber-100 text-amber-800 font-bold">
+                  {counts.google} Google
+                </span>
+                <span className="px-2 py-1 rounded bg-slate-200 text-slate-800 font-bold">
+                  {counts.guest} Guest
+                </span>
+                {counts.banned > 0 && (
+                  <span className="px-2 py-1 rounded bg-rose-100 text-rose-800 font-bold">
+                    {counts.banned} Banned
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Body */}
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {notice && (
+                <div className="rounded-lg bg-emerald-50 border border-emerald-300 px-3.5 py-2 text-xs font-medium text-emerald-800 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    {notice}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setNotice('')}
+                    className="font-bold cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {error && (
+                <div className="rounded-lg bg-rose-50 border border-rose-300 px-3.5 py-2 text-xs font-medium text-rose-800">
+                  {error}
+                </div>
+              )}
+
+              {tab === 'players' && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  {/* Left column: Search + Filter + Player Roster */}
+                  <div className="lg:col-span-7 space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative flex-1 min-w-[200px]">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={search}
+                          onChange={(e) => setSearch(e.target.value)}
+                          placeholder="Search name, title, or UID..."
+                          className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 text-xs sm:text-sm focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-semibold">
+                        {(['all', 'google', 'guest', 'banned'] as AccountFilter[]).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            onClick={() => setFilter(f)}
+                            className={`px-2.5 py-1 rounded capitalize cursor-pointer ${
+                              filter === f
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {f}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 max-h-[54vh] overflow-y-auto pr-1">
+                      {loading ? (
+                        <p className="text-sm text-slate-500 py-8 text-center">
+                          Loading Firebase players...
+                        </p>
+                      ) : filteredPlayers.length === 0 ? (
+                        <p className="text-sm text-slate-500 py-8 text-center">
+                          No Firebase players match this filter yet.
+                        </p>
+                      ) : (
+                        filteredPlayers.map((p) => {
+                          const isSelected = selectedUid === p.uid;
+                          const seenLabel = formatLastSeen(p.lastSeenMs);
+                          return (
+                            <div
+                              key={p.uid}
+                              className={`rounded-xl border-2 p-3 flex items-center justify-between gap-3 transition-colors ${
+                                isSelected
+                                  ? 'border-amber-500 bg-amber-50/70'
+                                  : p.isBanned
+                                  ? 'border-rose-200 bg-rose-50/40'
+                                  : 'border-slate-200 bg-white hover:border-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <AvatarEmblem avatarId={p.avatarId} size="sm" variant="light" />
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-display font-bold text-sm text-slate-900 truncate">
+                                      {p.displayName}
+                                    </span>
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                                        p.accountType === 'google'
+                                          ? 'bg-amber-100 text-amber-800'
+                                          : 'bg-slate-200 text-slate-700'
+                                      }`}
+                                    >
+                                      {p.accountType === 'google' ? 'Google' : 'Guest'}
+                                    </span>
+                                    {p.isBanned && (
+                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-rose-600 text-white">
+                                        BANNED
+                                      </span>
+                                    )}
+                                    <span
+                                      className={`inline-flex items-center gap-1 text-[10px] font-mono ${
+                                        seenLabel === 'Live now'
+                                          ? 'text-emerald-700 font-bold'
+                                          : 'text-slate-500'
+                                      }`}
+                                    >
+                                      <Activity className="w-3 h-3" />
+                                      {seenLabel}
+                                      {p.lastMode ? ` · ${p.lastMode}` : ''}
+                                    </span>
+                                  </div>
+                                  <div className="font-mono text-[11px] text-slate-600 tabular-nums truncate mt-0.5">
+                                    {p.rating} MMR · {formatKdRatio(p.kills, p.deaths)} K/D (
+                                    {p.kills}/{p.deaths}) · {p.matchesWon}W/{p.matchesLost}L · UID:{' '}
+                                    {p.uid.slice(0, 8)}...
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => openEditor(p)}
+                                className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                              >
+                                <Sliders className="w-3.5 h-3.5" />
+                                Control
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Right column: Selected Player Control Form */}
+                  <div className="lg:col-span-5">
+                    {!draftProfile ? (
+                      <div className="rounded-xl border-2 border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 space-y-2">
+                        <UserCheck className="w-8 h-8 text-slate-400 mx-auto" />
+                        <div className="font-semibold text-slate-700">Select any player to control</div>
+                        <p className="text-xs">
+                          Inspect Firebase Google and Guest accounts, adjust MMR, kills/deaths, wins,
+                          badges, leaderboard visibility, or ban/unban accounts.
+                        </p>
+                      </div>
+                    ) : (
+                      <form
+                        onSubmit={(e) => void handleSavePlayer(e)}
+                        className="rounded-xl border-2 border-slate-300 bg-slate-50 p-4 space-y-3"
+                      >
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                          <div>
+                            <div className="font-display font-bold text-sm text-slate-900">
+                              Controlling: {draftProfile.displayName}
+                            </div>
+                            <div className="font-mono text-[10px] text-slate-500">
+                              UID: {draftProfile.uid}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedUid(null);
+                              setDraftProfile(null);
+                            }}
+                            className="text-xs text-slate-500 hover:text-slate-900 font-semibold cursor-pointer"
+                          >
+                            Close
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5 text-xs">
+                          <label className="space-y-1">
+                            <span className="font-semibold text-slate-600">Display Name</span>
+                            <input
+                              type="text"
+                              maxLength={40}
+                              value={draftProfile.displayName}
+                              onChange={(e) =>
+                                setDraftProfile({ ...draftProfile, displayName: e.target.value })
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                            />
+                          </label>
+
+                          <label className="space-y-1">
+                            <span className="font-semibold text-slate-600">Title Tag</span>
+                            <select
+                              value={draftProfile.titleTag}
+                              onChange={(e) =>
+                                setDraftProfile({ ...draftProfile, titleTag: e.target.value })
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                            >
+                              {TITLE_TAGS.map((t) => (
+                                <option key={t} value={t}>
+                                  {t}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="space-y-1">
+                            <span className="font-semibold text-slate-600">Emblem</span>
+                            <select
+                              value={draftProfile.avatarId}
+                              onChange={(e) =>
+                                setDraftProfile({
+                                  ...draftProfile,
+                                  avatarId: e.target.value as AvatarId,
+                                })
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                            >
+                              {AVATAR_OPTIONS.map((av) => (
+                                <option key={av.id} value={av.id}>
+                                  {av.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="space-y-1">
+                            <span className="font-semibold text-slate-600">MMR Rating</span>
+                            <input
+                              type="number"
+                              min={100}
+                              max={5000}
+                              value={draftProfile.rating}
+                              onChange={(e) =>
+                                setDraftProfile({
+                                  ...draftProfile,
+                                  rating: Number(e.target.value) || 1000,
+                                })
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-2 text-xs">
+                          <label className="space-y-1">
+                            <span className="font-semibold text-slate-600">Kills</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={draftProfile.kills}
+                              onChange={(e) =>
+                                setDraftProfile({
+                                  ...draftProfile,
+                                  kills: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="font-semibold text-slate-600">Deaths</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={draftProfile.deaths}
+                              onChange={(e) =>
+                                setDraftProfile({
+                                  ...draftProfile,
+                                  deaths: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="font-semibold text-slate-600">Wins</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={draftProfile.matchesWon}
+                              onChange={(e) => {
+                                const w = Math.max(0, Number(e.target.value) || 0);
+                                setDraftProfile({
+                                  ...draftProfile,
+                                  matchesWon: w,
+                                  matchesPlayed: w + draftProfile.matchesLost,
+                                });
+                              }}
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="font-semibold text-slate-600">Losses</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={draftProfile.matchesLost}
+                              onChange={(e) => {
+                                const l = Math.max(0, Number(e.target.value) || 0);
+                                setDraftProfile({
+                                  ...draftProfile,
+                                  matchesLost: l,
+                                  matchesPlayed: draftProfile.matchesWon + l,
+                                });
+                              }}
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-4 text-xs pt-1">
+                          <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={draftProfile.isPublic !== false}
+                              onChange={(e) =>
+                                setDraftProfile({ ...draftProfile, isPublic: e.target.checked })
+                              }
+                            />
+                            Show on Public Leaderboard
+                          </label>
+                          <label className="inline-flex items-center gap-2 font-bold text-rose-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(draftProfile.isBanned)}
+                              onChange={(e) =>
+                                setDraftProfile({ ...draftProfile, isBanned: e.target.checked })
+                              }
+                            />
+                            Suspend / Ban Player
+                          </label>
+                        </div>
+
+                        {draftProfile.isBanned && (
+                          <label className="block space-y-1 text-xs">
+                            <span className="font-semibold text-rose-700">Ban Reason (Shown to Player)</span>
+                            <input
+                              type="text"
+                              maxLength={200}
+                              value={draftProfile.banReason ?? ''}
+                              onChange={(e) =>
+                                setDraftProfile({ ...draftProfile, banReason: e.target.value })
+                              }
+                              placeholder="Reason for suspension..."
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white"
+                            />
+                          </label>
+                        )}
+
+                        <label className="block space-y-1 text-xs">
+                          <span className="font-semibold text-slate-600">Private Admin Note</span>
+                          <input
+                            type="text"
+                            maxLength={240}
+                            value={draftProfile.adminNote ?? ''}
+                            onChange={(e) =>
+                              setDraftProfile({ ...draftProfile, adminNote: e.target.value })
+                            }
+                            placeholder="Internal note..."
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                          />
+                        </label>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="submit"
+                            disabled={saving}
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            {saving ? 'Saving...' : 'Save Changes'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleResetPlayerStats}
+                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Reset Stats
+                          </button>
+                          {confirmDeleteUid === draftProfile.uid ? (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void handleDeletePlayer(draftProfile.uid)}
+                              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                            >
+                              Confirm Delete
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteUid(draftProfile.uid)}
+                              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {tab === 'rooms' && (
+                <div className="space-y-3">
+                  {rooms.length === 0 ? (
+                    <p className="text-sm text-slate-500 py-8 text-center">
+                      No Firestore online rooms exist right now.
+                    </p>
+                  ) : (
+                    rooms.map((r) => (
+                      <div
+                        key={r.code}
+                        className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-extrabold text-base text-slate-900 tracking-wider">
+                              {r.code}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold uppercase ${
+                                r.status === 'playing'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : r.status === 'waiting'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {r.status}
+                            </span>
+                            <span className="font-mono text-xs text-slate-600">
+                              Round {r.roundNumber} · {r.phase}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-700">
+                            <strong>{r.hostName}</strong> ({r.p1State.hp}/{r.p1State.maxHp} HP,{' '}
+                            {r.p1State.wins}W) vs{' '}
+                            <strong>{r.guestName || 'Open Seat'}</strong> ({r.p2State.hp}/
+                            {r.p2State.maxHp} HP, {r.p2State.wins}W)
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500 truncate max-w-xl">
+                            {r.lastActionSummary}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {r.status !== 'finished' && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => void handleForceEndRoom(r.code, 'p1')}
+                                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-50 border border-slate-300 text-xs font-semibold cursor-pointer"
+                              >
+                                Award P1
+                              </button>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => void handleForceEndRoom(r.code, 'p2')}
+                                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-50 border border-slate-300 text-xs font-semibold cursor-pointer"
+                              >
+                                Award P2
+                              </button>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => void handleForceEndRoom(r.code, 'none')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold cursor-pointer"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                                Force End
+                              </button>
+                            </>
+                          )}
+                          {confirmDeleteRoom === r.code ? (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void handleDeleteRoom(r.code)}
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                            >
+                              Confirm Delete
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteRoom(r.code)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {tab === 'settings' && (
+                <form
+                  onSubmit={(e) => void handleSaveConfig(e)}
+                  className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5 space-y-4 max-w-2xl"
+                >
+                  <div className="flex items-center gap-2 font-display font-bold text-base text-slate-900">
+                    <Crown className="w-4 h-4 text-amber-600" />
+                    Global Arena Controls
+                  </div>
+
+                  <label className="block space-y-1 text-xs">
+                    <span className="font-semibold text-slate-700">
+                      Global Announcement Banner (shown on Title Screen)
+                    </span>
+                    <input
+                      type="text"
+                      maxLength={180}
+                      value={draftConfig.announcementBanner}
+                      onChange={(e) =>
+                        setDraftConfig({ ...draftConfig, announcementBanner: e.target.value })
+                      }
+                      placeholder="e.g. Weekend D6 Tournament Live Now!"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                    />
+                  </label>
+
+                  <div className="flex flex-wrap gap-5 text-xs">
+                    <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={draftConfig.maintenanceMode}
+                        onChange={(e) =>
+                          setDraftConfig({ ...draftConfig, maintenanceMode: e.target.checked })
+                        }
+                      />
+                      Maintenance Mode (Pause Online Rooms for Non-Admins)
+                    </label>
+                    <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={draftConfig.allowGuestCloudSync}
+                        onChange={(e) =>
+                          setDraftConfig({
+                            ...draftConfig,
+                            allowGuestCloudSync: e.target.checked,
+                          })
+                        }
+                      />
+                      Allow Firebase Cloud Guest Sign-In
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <label className="space-y-1">
+                      <span className="font-semibold text-slate-600">Default HP</span>
+                      <input
+                        type="number"
+                        min={20}
+                        max={200}
+                        value={draftConfig.defaultMaxHealth}
+                        onChange={(e) =>
+                          setDraftConfig({
+                            ...draftConfig,
+                            defaultMaxHealth: Number(e.target.value) || 30,
+                          })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold text-slate-600">Start Credits</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={20}
+                        value={draftConfig.defaultStartingCredits}
+                        onChange={(e) =>
+                          setDraftConfig({
+                            ...draftConfig,
+                            defaultStartingCredits: Number(e.target.value) || 3,
+                          })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold text-slate-600">CR / Round</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10}
+                        value={draftConfig.defaultCreditsPerTurn}
+                        onChange={(e) =>
+                          setDraftConfig({
+                            ...draftConfig,
+                            defaultCreditsPerTurn: Number(e.target.value) || 3,
+                          })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold text-slate-600">KOs to Win</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10}
+                        value={draftConfig.defaultTargetWins}
+                        onChange={(e) =>
+                          setDraftConfig({
+                            ...draftConfig,
+                            defaultTargetWins: Number(e.target.value) || 3,
+                          })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                      />
+                    </label>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    {saving ? 'Saving...' : 'Save Global Settings'}
+                  </button>
+                </form>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

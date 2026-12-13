@@ -199,6 +199,8 @@ export function createInitialMatch(
       p2: { left: '0.0', right: '0.0' },
     },
     readyForClash: { p1: false, p2: false },
+    clashRollSeat: 'p1',
+    clashRolls: { p1: null, p2: null },
     lastClash: null,
     lastActionSummary: `Match Coin Toss — ${p1.name} calls Heads or Tails and clicks Toss Coin!`,
     roundWinner: null,
@@ -722,6 +724,8 @@ export function finishPlayerShop(state: GameState): GameState {
       p2: { left: p2Default, right: p2Default },
     },
     readyForClash: { p1: false, p2: false },
+    clashRollSeat: 'p1',
+    clashRolls: { p1: null, p2: null },
     lastActionSummary: 'Battle until KO! Pick 1 skill from your Active Skills & click Clash!',
   };
 }
@@ -860,35 +864,62 @@ export function resolveAttackRoll(
   };
 }
 
+export interface SkillRollInfo {
+  code: string;
+  name: string;
+  level: AttackLevel;
+  diceCount: number;
+  dieSides: 6;
+  flatBonus: number;
+  formulaLabel: string;
+  handKind: HandItemKind;
+  respinOnMax: number;
+  pairBonus: number;
+}
+
+export function getSkillRollInfo(state: GameState, seat: SeatId): SkillRollInfo {
+  const player = state.players[seat];
+  const code = player.activeSkills.includes(state.selectedAttacks[seat])
+    ? state.selectedAttacks[seat]
+    : player.activeSkills[0] ?? '0.0';
+  const owned = player.attacks.find((a) => a.code === code) ?? player.attacks[0];
+  const spec = getAttackSpec(owned.code);
+  const safeLevel = Math.max(1, Math.min(MAX_ATTACK_LEVEL, owned.level)) as AttackLevel;
+  const lvSpec = spec.levels[safeLevel - 1];
+
+  return {
+    code: owned.code,
+    name: spec.name,
+    level: safeLevel,
+    diceCount: lvSpec.diceCount,
+    dieSides: lvSpec.dieSides,
+    flatBonus: lvSpec.flatBonus,
+    formulaLabel: lvSpec.formulaLabel,
+    handKind: spec.handKind,
+    respinOnMax: lvSpec.respinOnMax ?? 0,
+    pairBonus: lvSpec.pairBonus ?? 0,
+  };
+}
+
 /**
- * Original Classic Simultaneous Clash Rule (1 action at a time!):
- * - Compare P1 roll vs P2 roll.
+ * Resolves the clash outcome from two already-rolled DiceRollOutcome objects (used by both
+ * turn-wise Stickman Arena rolling and instant clash resolution).
  * - Difference 0 or 1 (e.g., 2 vs 2, 2 vs 3) -> NO DAMAGE! (Parried / Clash Draw)
  * - Difference 2 or more (e.g., 2 vs 4) -> Higher attacker deals damage (+ streak & round modifier)
  *   directly to the defender's HP (never below 0)!
  */
-export function resolveSimultaneousClash(
+export function finalizeClashFromRolls(
   state: GameState,
-  rng: Rng = Math.random,
+  p1Roll: DiceRollOutcome,
+  p2Roll: DiceRollOutcome,
 ): GameState {
   const p1 = state.players.p1;
   const p2 = state.players.p2;
 
-  const p1Code = p1.activeSkills.includes(state.selectedAttacks.p1)
-    ? state.selectedAttacks.p1
-    : p1.activeSkills[0] ?? '0.0';
-  const p2Code = p2.activeSkills.includes(state.selectedAttacks.p2)
-    ? state.selectedAttacks.p2
-    : p2.activeSkills[0] ?? '0.0';
-
-  const p1Owned = p1.attacks.find((a) => a.code === p1Code) ?? p1.attacks[0];
-  const p2Owned = p2.attacks.find((a) => a.code === p2Code) ?? p2.attacks[0];
+  const p1Owned = p1.attacks.find((a) => a.code === p1Roll.attackCode) ?? p1.attacks[0];
+  const p2Owned = p2.attacks.find((a) => a.code === p2Roll.attackCode) ?? p2.attacks[0];
   const p1Spec = getAttackSpec(p1Owned.code);
   const p2Spec = getAttackSpec(p2Owned.code);
-
-  const overchargeBonus = state.roundModifier === 'overcharge' ? 1 : 0;
-  const p1Roll = resolveAttackRoll('p1', p1Owned.code, p1Owned.level, rng, overchargeBonus);
-  const p2Roll = resolveAttackRoll('p2', p2Owned.code, p2Owned.level, rng, overchargeBonus);
 
   const diff = Math.abs(p1Roll.rawDamage - p2Roll.rawDamage);
   let winnerSeat: SeatId | 'tie' = 'tie';
@@ -1130,6 +1161,7 @@ export function resolveSimultaneousClash(
         p2: roundWinner === 'p2' ? winnerObj : loserObj,
       },
       readyForClash: { p1: true, p2: true },
+      clashRolls: { p1: p1Roll, p2: p2Roll },
       lastClash: clash,
       lastActionSummary: `${summary} · ${roundMsg}`,
       roundWinner,
@@ -1156,6 +1188,7 @@ export function resolveSimultaneousClash(
     phase: 'clash_result',
     players: { p1: nextP1, p2: nextP2 },
     readyForClash: { p1: true, p2: true },
+    clashRolls: { p1: p1Roll, p2: p2Roll },
     lastClash: clash,
     lastActionSummary: summary,
     stats: nextStats,
@@ -1164,11 +1197,80 @@ export function resolveSimultaneousClash(
   };
 }
 
+export function resolveSimultaneousClash(
+  state: GameState,
+  rng: Rng = Math.random,
+): GameState {
+  const p1 = state.players.p1;
+  const p2 = state.players.p2;
+  const p1Code = p1.activeSkills.includes(state.selectedAttacks.p1)
+    ? state.selectedAttacks.p1
+    : p1.activeSkills[0] ?? '0.0';
+  const p2Code = p2.activeSkills.includes(state.selectedAttacks.p2)
+    ? state.selectedAttacks.p2
+    : p2.activeSkills[0] ?? '0.0';
+  const p1Owned = p1.attacks.find((a) => a.code === p1Code) ?? p1.attacks[0];
+  const p2Owned = p2.attacks.find((a) => a.code === p2Code) ?? p2.attacks[0];
+
+  const overchargeBonus = state.roundModifier === 'overcharge' ? 1 : 0;
+  const p1Roll = resolveAttackRoll('p1', p1Owned.code, p1Owned.level, rng, overchargeBonus);
+  const p2Roll = resolveAttackRoll('p2', p2Owned.code, p2Owned.level, rng, overchargeBonus);
+
+  return finalizeClashFromRolls(state, p1Roll, p2Roll);
+}
+
+/**
+ * Turn-wise dice rolling inside the Stickman Clash Arena:
+ * P1 rolls their selected skill's dice (1, 2, or 3+ dice), both players see the roll,
+ * then P2 rolls their dice. Once both have rolled, finalizeClashFromRolls resolves the clash.
+ */
+export function rollPlayerClashDice(
+  state: GameState,
+  seat: SeatId,
+  rng: Rng = Math.random,
+): GameState {
+  if (state.phase !== 'clash_roll') return state;
+  if (state.clashRollSeat !== seat) return state;
+  if (state.clashRolls[seat] !== null) return state;
+
+  const info = getSkillRollInfo(state, seat);
+  const overchargeBonus = state.roundModifier === 'overcharge' ? 1 : 0;
+  const roll = resolveAttackRoll(seat, info.code, info.level, rng, overchargeBonus);
+
+  const nextRolls: Record<SeatId, DiceRollOutcome | null> = {
+    ...state.clashRolls,
+    [seat]: roll,
+  };
+
+  const otherSeat: SeatId = seat === 'p1' ? 'p2' : 'p1';
+  const actorName = state.players[seat].name;
+  const otherName = state.players[otherSeat].name;
+
+  if (nextRolls.p1 && nextRolls.p2) {
+    return finalizeClashFromRolls(
+      {
+        ...state,
+        clashRolls: nextRolls,
+      },
+      nextRolls.p1,
+      nextRolls.p2,
+    );
+  }
+
+  return {
+    ...state,
+    clashRollSeat: otherSeat,
+    turnSeat: otherSeat,
+    clashRolls: nextRolls,
+    lastActionSummary: `${actorName} rolled ${roll.breakdown}! Now ${otherName} rolls!`,
+  };
+}
+
 export function lockPlayerReady(
   state: GameState,
   seat: SeatId,
   chosenCode?: string,
-  rng: Rng = Math.random,
+  _rng?: Rng,
 ): GameState {
   if (state.phase !== 'attack_select') return state;
   const player = state.players[seat];
@@ -1192,7 +1294,15 @@ export function lockPlayerReady(
   };
 
   if (nextReady.p1 && nextReady.p2) {
-    return resolveSimultaneousClash(updated, rng);
+    return {
+      ...updated,
+      phase: 'clash_roll',
+      turnSeat: 'p1',
+      clashRollSeat: 'p1',
+      clashRolls: { p1: null, p2: null },
+      lastClash: null,
+      lastActionSummary: `Stickman Arena! ${updated.players.p1.name} rolls first, then ${updated.players.p2.name}.`,
+    };
   }
   return updated;
 }
@@ -1204,6 +1314,9 @@ export function continueToNextClash(state: GameState): GameState {
     ...state,
     turnNumber: state.turnNumber + 1,
     phase: 'attack_select',
+    turnSeat: 'p1',
+    clashRollSeat: 'p1',
+    clashRolls: { p1: null, p2: null },
     readyForClash: { p1: false, p2: false },
     lastActionSummary: `Clash ${state.turnNumber + 1} · Pick 1 skill from your Active Skills & click Clash!`,
   };
@@ -1268,6 +1381,8 @@ export function startNextRound(state: GameState, rng: Rng = Math.random): GameSt
       p2: { left: p2Code, right: p2Code },
     },
     readyForClash: { p1: false, p2: false },
+    clashRollSeat: 'p1',
+    clashRolls: { p1: null, p2: null },
     lastClash: null,
     roundWinner: null,
     lastActionSummary: summary,

@@ -15,6 +15,7 @@ import {
   createInitialMatch,
   drawRandomActiveSkills,
   finishPlayerShop,
+  getSkillRollInfo,
   lockPlayerReady,
   performShopRoll,
   performSingleShopSpin,
@@ -23,6 +24,7 @@ import {
   resolveAttackRoll,
   resolveCoinToss,
   resolveSimultaneousClash,
+  rollPlayerClashDice,
   rollTriangularShop,
   selectPlayerAttack,
   shuffleActiveSkills,
@@ -245,10 +247,18 @@ test('triangular shop roll 6 spins, post-KO shop loop, and single-action AI sele
   state = runAiShopTurn(state, sequenceRng([0.2, 0.5, 0.8]));
   assert.equal(state.phase, 'attack_select');
 
-  // KO P2 -> Round Over -> Shop returns with +credits & Round Modifier
+  // KO P2 via Turn-Wise Stickman Rolling -> Round Over -> Shop returns with +credits & Round Modifier
   state.players.p2.hp = 3;
-  state = lockPlayerReady(state, 'p1', state.players.p1.activeSkills[0], sequenceRng([0.99, 0.0]));
-  state = lockPlayerReady(state, 'p2', state.players.p2.activeSkills[0], sequenceRng([0.99, 0.0]));
+  state = lockPlayerReady(state, 'p1', state.players.p1.activeSkills[0]);
+  state = lockPlayerReady(state, 'p2', state.players.p2.activeSkills[0]);
+  assert.equal(state.phase, 'clash_roll');
+  assert.equal(state.clashRollSeat, 'p1');
+  state = rollPlayerClashDice(state, 'p1', sequenceRng([0.99])); // P1 high roll
+  assert.equal(state.phase, 'clash_roll');
+  assert.equal(state.clashRollSeat, 'p2');
+  assert.ok(state.clashRolls.p1);
+  assert.equal(state.clashRolls.p2, null);
+  state = rollPlayerClashDice(state, 'p2', sequenceRng([0.0])); // P2 low roll -> KO!
   assert.equal(state.phase, 'round_over');
   assert.equal(state.players.p1.wins, 1);
 
@@ -274,4 +284,43 @@ test('triangular shop roll 6 spins, post-KO shop loop, and single-action AI sele
   assert.ok(getCoachAdvice(demo).doTip.includes('Toss Coin'));
   const aiPick = chooseAiAttack(demo, 'p2');
   assert.ok(demo.players.p2.activeSkills.includes(aiPick));
+});
+
+test('turn-wise clash_roll rolls 1, 2, or 3 dice matching chosen action and ignores out-of-turn rolls', () => {
+  let state = enterBattleReady(40);
+  // Equip P1 with 4.2 Triple Tempest (3D6) and P2 with 2.2 Double Dice (2D6)
+  state.players.p1.attacks.push({ code: '4.2', level: 1 });
+  state.players.p1.activeSkills = ['0.0', '4.2'];
+  state.players.p2.attacks.push({ code: '2.2', level: 1 });
+  state.players.p2.activeSkills = ['0.0', '2.2'];
+
+  state = lockPlayerReady(state, 'p1', '4.2');
+  assert.equal(state.phase, 'attack_select');
+  state = lockPlayerReady(state, 'p2', '2.2');
+  assert.equal(state.phase, 'clash_roll');
+  assert.equal(state.clashRollSeat, 'p1');
+
+  assert.equal(getSkillRollInfo(state, 'p1').diceCount, 3);
+  assert.equal(getSkillRollInfo(state, 'p2').diceCount, 2);
+
+  // Out-of-turn roll by P2 before P1 must be ignored
+  const ignored = rollPlayerClashDice(state, 'p2', sequenceRng([0.5]));
+  assert.equal(ignored, state);
+
+  // P1 rolls 3 dice (values 5, 5, 6 -> sum 16)
+  state = rollPlayerClashDice(state, 'p1', sequenceRng([0.75, 0.75, 0.99]));
+  assert.equal(state.phase, 'clash_roll');
+  assert.equal(state.clashRollSeat, 'p2');
+  assert.equal(state.clashRolls.p1?.baseDice.length, 3);
+  assert.equal(state.clashRolls.p1?.rawDamage, 16);
+  assert.equal(state.clashRolls.p2, null);
+
+  // P2 rolls 2 dice (values 2, 2 -> sum 4)
+  state = rollPlayerClashDice(state, 'p2', sequenceRng([0.2, 0.2]));
+  assert.equal(state.phase, 'clash_result');
+  assert.equal(state.clashRolls.p2?.baseDice.length, 2);
+  assert.equal(state.clashRolls.p2?.rawDamage, 4);
+  assert.equal(state.lastClash?.winnerSeat, 'p1');
+  assert.equal(state.lastClash?.damageDealt, 16);
+  assert.equal(state.players.p2.hp, 24);
 });

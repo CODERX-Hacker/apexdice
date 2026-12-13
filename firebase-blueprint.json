@@ -54,7 +54,7 @@
         },
         "phase": {
           "type": "string",
-          "enum": ["coin_toss", "shop_roll", "shop_buy", "attack_select", "clash_result", "round_over", "match_over"],
+          "enum": ["coin_toss", "shop_roll", "shop_buy", "attack_select", "clash_roll", "clash_result", "round_over", "match_over"],
           "description": "Current turn sub-phase."
         },
         "coinToss": {
@@ -109,6 +109,15 @@
         "readyForClash": {
           "type": "object",
           "description": "Map {p1: boolean, p2: boolean} tracking which players locked in Ready."
+        },
+        "clashRollSeat": {
+          "type": "string",
+          "enum": ["p1", "p2"],
+          "description": "Seat currently taking their turn-wise dice roll in Stickman Arena."
+        },
+        "clashRolls": {
+          "type": "object",
+          "description": "Turn-wise Stickman Arena dice rolls {p1, p2} visible live to both players."
         },
         "lastActionSummary": {
           "type": "string",
@@ -226,6 +235,29 @@
           "type": "array",
           "description": "List of unlocked badge IDs (max 20)."
         },
+        "isBanned": {
+          "type": "boolean",
+          "description": "Optional moderation flag controlled strictly by Arena Admin."
+        },
+        "banReason": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional moderation notice shown to suspended players."
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Internal admin note attached to a player profile."
+        },
+        "lastSeenMs": {
+          "type": "number",
+          "description": "Last recorded client heartbeat timestamp in milliseconds."
+        },
+        "lastMode": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Last mode the player entered (lobby, ai, local, demo, online)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -319,6 +351,44 @@
         "ratingDelta",
         "createdAt"
       ]
+    },
+    "ArenaAdmin": {
+      "title": "Arena Administrator Marker",
+      "description": "Document keyed by UID designating an authorized administrator.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "ArenaGlobalConfig": {
+      "title": "Global Arena Settings",
+      "description": "Global match defaults, banner announcement, guest cloud sync toggle, and maintenance mode controlled by Admin.",
+      "type": "object",
+      "properties": {
+        "announcementBanner": { "type": "string", "maxLength": 180 },
+        "maintenanceMode": { "type": "boolean" },
+        "allowGuestCloudSync": { "type": "boolean" },
+        "defaultMaxHealth": { "type": "number" },
+        "defaultStartingCredits": { "type": "number" },
+        "defaultCreditsPerTurn": { "type": "number" },
+        "defaultTargetWins": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 80 },
+        "updatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "announcementBanner",
+        "maintenanceMode",
+        "allowGuestCloudSync",
+        "defaultMaxHealth",
+        "defaultStartingCredits",
+        "defaultCreditsPerTurn",
+        "defaultTargetWins",
+        "updatedBy",
+        "updatedAtMs",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -339,6 +409,18 @@
         "$ref": "#/entities/MatchHistoryEntry"
       },
       "description": "Recent match history records owned by the duelist."
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/ArenaAdmin"
+      },
+      "description": "Administrator access control list."
+    },
+    "/arenaConfig/{configId}": {
+      "schema": {
+        "$ref": "#/entities/ArenaGlobalConfig"
+      },
+      "description": "Global arena banner, maintenance mode, and match rules defaults."
     }
   }
 }

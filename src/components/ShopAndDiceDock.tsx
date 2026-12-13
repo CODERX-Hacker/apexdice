@@ -307,6 +307,15 @@ export const BattleBar: React.FC<BattleBarProps> = ({
             )}
           </div>
         </div>
+      ) : state.phase === 'clash_roll' ? (
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-sm font-medium text-slate-700" data-testid="action-summary">
+            {state.lastActionSummary}
+          </div>
+          <span className="font-mono text-xs font-bold text-amber-700 whitespace-nowrap">
+            Stickman Arena Rolling...
+          </span>
+        </div>
       ) : (
         /* WAITING FOR OPPONENT TO FINISH SHOPPING */
         <div className="flex items-center justify-between gap-3">

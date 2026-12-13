@@ -15,6 +15,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Shield,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
@@ -29,22 +30,30 @@ import { auth } from './firebase';
 import { DEFAULT_MATCH_CONFIG, getRoundModifier } from './game/catalog';
 import {
   AppliedMatchResult,
+  ArenaGlobalConfig,
   AvatarId,
+  DEFAULT_ARENA_GLOBAL_CONFIG,
   formatKdRatio,
+  isAdminEmail,
   MatchHistoryEntry,
   PlayerProfile,
 } from './game/profileStats';
 import {
+  fetchArenaGlobalConfig,
   fetchArenaLeaderboard,
   fetchRecentMatches,
+  formatGoogleAuthError,
   getOrCreateLocalGuestProfile,
   isLocalGuestSessionActive,
+  isRedirectInitiatedError,
   loadOrCreateCloudProfile,
   recordMatchOutcomeToProfile,
+  resolveGoogleRedirectResult,
   signInAsGuest,
   signInWithGoogleAccount,
   signOutAccount,
   updateProfileIdentity,
+  updateProfilePresence,
   upgradeGuestToGoogle,
 } from './services/profileService';
 import {
@@ -58,6 +67,7 @@ import {
   purchaseOrUpgradeOffer,
   rerollShopOffers,
   resolveCoinToss,
+  rollPlayerClashDice,
   selectPlayerAttack,
   shuffleActiveSkills,
   startNextRound,
@@ -67,6 +77,7 @@ import {
 import { chooseAiAttack, getCoachAdvice, runAiShopTurn } from './game/ai';
 import {
   AiDifficulty,
+  ClashOutcome,
   CoinSide,
   GameState,
   MatchConfig,
@@ -77,6 +88,7 @@ import {
 import {
   cancelWaitingRoom,
   forfeitOnlineRoom,
+  formatRoomServiceError,
   normalizeRoomCode,
   OnlineRoomData,
   pushRoomGameState,
@@ -94,6 +106,7 @@ import { GuidebookModal } from './components/GuidebookModal';
 import { CustomMatchModal } from './components/CustomMatchModal';
 import { OnlineRoomModal, WaitingLobbyBanner } from './components/OnlineRoomModal';
 import { ProfileModal } from './components/ProfileModal';
+import { AdminPanelModal } from './components/AdminPanelModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 function ApexDiceApp() {
@@ -109,6 +122,7 @@ function ApexDiceApp() {
   const [customOpen, setCustomOpen] = useState(false);
   const [onlineOpen, setOnlineOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [profileTab, setProfileTab] = useState<'overview' | 'leaderboard'>('overview');
   const [logOpen, setLogOpen] = useState(false);
   const [initialRoomCode, setInitialRoomCode] = useState('');
@@ -116,19 +130,25 @@ function ApexDiceApp() {
 
   // Micro-animation & Stick-Figure Clash Arena transition states
   const [isRollingShop, setIsRollingShop] = useState(false);
-  const [arenaFadingOut, setArenaFadingOut] = useState(false);
-  const [pendingClashState, setPendingClashState] = useState<GameState | null>(null);
+  const [activeClashOverlay, setActiveClashOverlay] = useState<{
+    key: string;
+    clash: ClashOutcome;
+    isKoBlow: boolean;
+    isMatchOver: boolean;
+  } | null>(null);
   const [hitSeat, setHitSeat] = useState<SeatId | null>(null);
 
-  // Firebase Auth, Guest Session, Career Profile, K/D & Leaderboard
+  // Firebase Auth, Guest Session, Career Profile, K/D, Global Config & Admin
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState('');
   const [anonymousAuthNotice, setAnonymousAuthNotice] = useState(false);
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [recentMatches, setRecentMatches] = useState<MatchHistoryEntry[]>([]);
   const [leaderboard, setLeaderboard] = useState<PlayerProfile[]>([]);
   const [lastMatchRecap, setLastMatchRecap] = useState<AppliedMatchResult | null>(null);
+  const [globalConfig, setGlobalConfig] = useState<ArenaGlobalConfig>(DEFAULT_ARENA_GLOBAL_CONFIG);
 
   // Real-Time Online Room state
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
@@ -141,9 +161,32 @@ function ApexDiceApp() {
   const matchSessionIdRef = useRef<string>(`m_${Date.now().toString(36)}`);
   const recordedMatchIdRef = useRef<string>('');
 
+  const isAdmin = isAdminEmail(user?.email, user?.emailVerified);
+
   useEffect(() => {
     document.body.dataset.state = screen;
   }, [screen]);
+
+  // Load global arena config (banner, maintenance mode, default match tuning)
+  useEffect(() => {
+    void fetchArenaGlobalConfig().then((cfg) => {
+      setGlobalConfig(cfg);
+      setMatchConfig((prev) => ({
+        ...prev,
+        maxHealth: cfg.defaultMaxHealth,
+        startingCredits: cfg.defaultStartingCredits,
+        creditsPerTurn: cfg.defaultCreditsPerTurn,
+        targetWins: cfg.defaultTargetWins,
+      }));
+    });
+  }, []);
+
+  // Sync live player presence heartbeat for Admin Panel
+  useEffect(() => {
+    if (!profile || !user) return;
+    const modeLabel = screen === 'playing' ? gameState.mode : 'lobby';
+    void updateProfilePresence(profile, user, modeLabel);
+  }, [gameState.mode, profile, screen, user]);
 
   const hydrateCareerData = useCallback(async (nextUser: User | null, loadedProfile: PlayerProfile | null) => {
     if (loadedProfile) {
@@ -188,15 +231,34 @@ function ApexDiceApp() {
     return unsub;
   }, [hydrateCareerData]);
 
+  useEffect(() => {
+    void resolveGoogleRedirectResult(
+      isLocalGuestSessionActive() ? getOrCreateLocalGuestProfile() : null,
+    )
+      .then((redirectProfile) => {
+        if (redirectProfile) {
+          setAuthError('');
+          setAnonymousAuthNotice(false);
+          setProfile(redirectProfile);
+          return hydrateCareerData(auth.currentUser, redirectProfile);
+        }
+        return undefined;
+      })
+      .catch((err) => {
+        setAuthError(formatGoogleAuthError(err));
+      });
+  }, [hydrateCareerData]);
+
   const handleGuestLogin = useCallback(async () => {
     setAuthBusy(true);
+    setAuthError('');
     try {
       const res = await signInAsGuest();
       setAnonymousAuthNotice(res.anonymousAuthDisabled);
       setProfile(res.profile);
       await hydrateCareerData(auth.currentUser, res.profile);
     } catch (err) {
-      setOnlineNotice(err instanceof Error ? err.message : 'Unable to start Guest session.');
+      setAuthError(err instanceof Error ? err.message : 'Unable to start Guest session.');
     } finally {
       setAuthBusy(false);
     }
@@ -204,13 +266,16 @@ function ApexDiceApp() {
 
   const handleGoogleLogin = useCallback(async () => {
     setAuthBusy(true);
+    setAuthError('');
     try {
       const loaded = await signInWithGoogleAccount(profile);
       setAnonymousAuthNotice(false);
       setProfile(loaded);
       await hydrateCareerData(auth.currentUser, loaded);
     } catch (err) {
-      setOnlineNotice(err instanceof Error ? err.message : 'Google sign-in was canceled.');
+      if (!isRedirectInitiatedError(err)) {
+        setAuthError(formatGoogleAuthError(err));
+      }
     } finally {
       setAuthBusy(false);
     }
@@ -218,13 +283,17 @@ function ApexDiceApp() {
 
   const handleUpgradeGuestToGoogle = useCallback(async () => {
     setAuthBusy(true);
+    setAuthError('');
     try {
       const upgraded = await upgradeGuestToGoogle(profile);
       setAnonymousAuthNotice(false);
       setProfile(upgraded);
       await hydrateCareerData(auth.currentUser, upgraded);
     } catch (err) {
-      setOnlineNotice(err instanceof Error ? err.message : 'Unable to link Google account.');
+      if (!isRedirectInitiatedError(err)) {
+        setAuthError(formatGoogleAuthError(err));
+      }
+      throw err;
     } finally {
       setAuthBusy(false);
     }
@@ -232,6 +301,7 @@ function ApexDiceApp() {
 
   const handleSignOut = useCallback(async () => {
     setAuthBusy(true);
+    setAuthError('');
     try {
       await signOutAccount();
       setAnonymousAuthNotice(false);
@@ -290,6 +360,7 @@ function ApexDiceApp() {
       activeRoomCode,
       (roomData) => {
         setRoomStatus(roomData.status);
+        let triggeredClashAnimation = false;
         setGameState((prev) => {
           const next = roomToGameState(roomData, prev);
           const clashKey = `${next.roundNumber}-${next.turnNumber}`;
@@ -298,43 +369,51 @@ function ApexDiceApp() {
             (next.phase === 'clash_result' || next.phase === 'round_over' || next.phase === 'match_over') &&
             lastAnimatedClashKeyRef.current !== clashKey
           ) {
+            triggeredClashAnimation = true;
             lastAnimatedClashKeyRef.current = clashKey;
-            setPendingClashState(next);
+            setActiveClashOverlay({
+              key: clashKey,
+              clash: next.lastClash,
+              isKoBlow: next.phase === 'round_over' || next.phase === 'match_over',
+              isMatchOver: next.phase === 'match_over',
+            });
           }
           return next;
         });
-        if (roomData.status === 'finished' || roomData.phase === 'match_over') {
-          // If no clash canvas is playing, go straight to gameover
-          setPendingClashState((cur) => {
+        if (
+          (roomData.status === 'finished' || roomData.phase === 'match_over') &&
+          !triggeredClashAnimation
+        ) {
+          setActiveClashOverlay((cur) => {
             if (!cur) setScreen('gameover');
             return cur;
           });
         }
       },
       () => {
-        setOnlineNotice('The online room was closed by the host.');
+        setOnlineNotice('The online room was closed by the host or an administrator.');
         setActiveRoomCode(null);
         setMyOnlineSeat(null);
         setRoomStatus(null);
         setScreen('title');
       },
       (err) => {
-        setOnlineNotice(err.message);
+        setOnlineNotice(formatRoomServiceError(err));
       },
     );
     return unsub;
   }, [activeRoomCode, user]);
 
   const commitState = useCallback(
-    (next: GameState) => {
+    (next: GameState, deferGameOverForClash = false) => {
       setGameState(next);
-      if (next.phase === 'match_over') {
+      if (next.phase === 'match_over' && !deferGameOverForClash) {
         soundFx.playVictory();
         setScreen('gameover');
       }
       if (next.mode === 'online' && activeRoomCode) {
         void pushRoomGameState(activeRoomCode, next).catch((err) => {
-          setOnlineNotice(err instanceof Error ? err.message : 'Failed to sync turn.');
+          setOnlineNotice(formatRoomServiceError(err));
         });
       }
     },
@@ -356,8 +435,7 @@ function ApexDiceApp() {
       diff: AiDifficulty = aiDifficulty,
     ) => {
       clearTimers();
-      setArenaFadingOut(false);
-      setPendingClashState(null);
+      setActiveClashOverlay(null);
       lastAnimatedClashKeyRef.current = '';
       matchSessionIdRef.current = `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       recordedMatchIdRef.current = '';
@@ -381,6 +459,7 @@ function ApexDiceApp() {
       setCustomOpen(false);
       setOnlineOpen(false);
       setProfileOpen(false);
+      setAdminOpen(false);
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
@@ -461,22 +540,25 @@ function ApexDiceApp() {
 
   const canInteractShop = showDedicatedShop;
 
+  const showStickmanArena =
+    screen === 'playing' && (gameState.phase === 'clash_roll' || activeClashOverlay !== null);
+
   const canInteractP1 = useMemo(() => {
-    if (screen !== 'playing' || gameState.phase !== 'attack_select' || pendingClashState || arenaFadingOut) {
+    if (screen !== 'playing' || gameState.phase !== 'attack_select' || activeClashOverlay) {
       return false;
     }
     if (gameState.mode === 'online') return roomStatus === 'playing' && myOnlineSeat === 'p1';
     return true;
-  }, [arenaFadingOut, gameState.mode, gameState.phase, myOnlineSeat, pendingClashState, roomStatus, screen]);
+  }, [activeClashOverlay, gameState.mode, gameState.phase, myOnlineSeat, roomStatus, screen]);
 
   const canInteractP2 = useMemo(() => {
-    if (screen !== 'playing' || gameState.phase !== 'attack_select' || pendingClashState || arenaFadingOut) {
+    if (screen !== 'playing' || gameState.phase !== 'attack_select' || activeClashOverlay) {
       return false;
     }
     if (gameState.mode === 'local') return true;
     if (gameState.mode === 'online') return roomStatus === 'playing' && myOnlineSeat === 'p2';
     return false;
-  }, [arenaFadingOut, gameState.mode, gameState.phase, myOnlineSeat, pendingClashState, roomStatus, screen]);
+  }, [activeClashOverlay, gameState.mode, gameState.phase, myOnlineSeat, roomStatus, screen]);
 
   // COIN TOSS HANDLERS
   const handleTossCoin = useCallback(
@@ -594,68 +676,66 @@ function ApexDiceApp() {
   );
 
   const handleClashAnimationComplete = useCallback(() => {
-    if (!pendingClashState) return;
-    const resolved = pendingClashState;
-    setPendingClashState(null);
-    setArenaFadingOut(false);
+    if (!activeClashOverlay) return;
+    const finished = activeClashOverlay;
+    setActiveClashOverlay(null);
 
-    if (resolved.lastClash && resolved.lastClash.damageDealt > 0 && resolved.lastClash.winnerSeat !== 'tie') {
-      const defender: SeatId = resolved.lastClash.winnerSeat === 'p1' ? 'p2' : 'p1';
-      triggerHitFeedback(defender, resolved.lastClash.damageDealt >= 6);
+    if (finished.clash.damageDealt > 0 && finished.clash.winnerSeat !== 'tie') {
+      const defender: SeatId = finished.clash.winnerSeat === 'p1' ? 'p2' : 'p1';
+      triggerHitFeedback(defender, finished.clash.damageDealt >= 6);
     }
-    commitState(resolved);
-  }, [commitState, pendingClashState, triggerHitFeedback]);
+    if (finished.isMatchOver) {
+      soundFx.playVictory();
+      setScreen('gameover');
+    }
+  }, [activeClashOverlay, triggerHitFeedback]);
+
+  const handleRollClashDice = useCallback(
+    (seat: SeatId) => {
+      if (screen !== 'playing' || gameState.phase !== 'clash_roll') return;
+      if (gameState.mode === 'online' && myOnlineSeat !== seat) return;
+
+      const next = rollPlayerClashDice(gameState, seat);
+      const clashKey = `${next.roundNumber}-${next.turnNumber}`;
+      let deferGameOver = false;
+      if (next.lastClash && lastAnimatedClashKeyRef.current !== clashKey) {
+        lastAnimatedClashKeyRef.current = clashKey;
+        deferGameOver = next.phase === 'match_over';
+        setActiveClashOverlay({
+          key: clashKey,
+          clash: next.lastClash,
+          isKoBlow: next.phase === 'round_over' || next.phase === 'match_over',
+          isMatchOver: next.phase === 'match_over',
+        });
+      }
+      commitState(next, deferGameOver);
+    },
+    [commitState, gameState, myOnlineSeat, screen],
+  );
 
   const handleLockReady = useCallback(
     (seat: SeatId) => {
-      if (
-        screen !== 'playing' ||
-        gameState.phase !== 'attack_select' ||
-        pendingClashState ||
-        arenaFadingOut
-      ) {
+      if (screen !== 'playing' || gameState.phase !== 'attack_select' || activeClashOverlay) {
         return;
       }
       if (seat === 'p1' && !canInteractP1) return;
       if (seat === 'p2' && !canInteractP2) return;
 
       const isVsAi = gameState.mode === 'ai' || gameState.mode === 'demo';
-      const willTriggerClash =
-        isVsAi ||
-        (seat === 'p1' && gameState.readyForClash.p2) ||
-        (seat === 'p2' && gameState.readyForClash.p1);
+      soundFx.playCoinBuy();
 
-      if (willTriggerClash) {
-        // Resolve the classic simultaneous clash, fade out stats screen, then play Stick-Figure Clash Arena!
-        let next = gameState;
-        if (isVsAi) {
-          const aiCode = chooseAiAttack(next, 'p2');
-          next = lockPlayerReady(next, 'p2', aiCode);
-          next = lockPlayerReady(next, 'p1', next.selectedAttacks.p1);
-        } else {
-          next = lockPlayerReady(next, seat, next.selectedAttacks[seat]);
-        }
-
-        lastAnimatedClashKeyRef.current = `${next.roundNumber}-${next.turnNumber}`;
-        setArenaFadingOut(true);
-        animTimerRef.current = window.setTimeout(() => {
-          setPendingClashState(next);
-        }, 220);
+      let next = gameState;
+      if (isVsAi) {
+        const aiCode = chooseAiAttack(next, 'p2');
+        next = lockPlayerReady(next, 'p2', aiCode);
+        next = lockPlayerReady(next, 'p1', next.selectedAttacks.p1);
       } else {
-        soundFx.playCoinBuy();
-        const next = lockPlayerReady(gameState, seat, gameState.selectedAttacks[seat]);
-        commitState(next);
+        next = lockPlayerReady(next, seat, next.selectedAttacks[seat]);
       }
+
+      commitState(next);
     },
-    [
-      arenaFadingOut,
-      canInteractP1,
-      canInteractP2,
-      commitState,
-      gameState,
-      pendingClashState,
-      screen,
-    ],
+    [activeClashOverlay, canInteractP1, canInteractP2, commitState, gameState, screen],
   );
 
   const handleNextClash = useCallback(() => {
@@ -676,9 +756,9 @@ function ApexDiceApp() {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-      if (pendingClashState) return;
+      if (showStickmanArena) return;
 
-      if (screen === 'title' && !guideOpen && !customOpen && !onlineOpen && !profileOpen) {
+      if (screen === 'title' && !guideOpen && !customOpen && !onlineOpen && !profileOpen && !adminOpen) {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           startMatch('ai');
@@ -696,6 +776,7 @@ function ApexDiceApp() {
         else if (customOpen) setCustomOpen(false);
         else if (onlineOpen) setOnlineOpen(false);
         else if (profileOpen) setProfileOpen(false);
+        else if (adminOpen) setAdminOpen(false);
         else if (logOpen) setLogOpen(false);
         else if (screen === 'playing') setScreen('paused');
         else if (screen === 'paused') setScreen('playing');
@@ -714,6 +795,7 @@ function ApexDiceApp() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    adminOpen,
     canInteractP1,
     canInteractShop,
     customOpen,
@@ -726,9 +808,9 @@ function ApexDiceApp() {
     handleSpinOne,
     logOpen,
     onlineOpen,
-    pendingClashState,
     profileOpen,
     screen,
+    showStickmanArena,
     startMatch,
   ]);
 
@@ -739,8 +821,7 @@ function ApexDiceApp() {
 
   const handleLeaveArenaToTitle = async () => {
     clearTimers();
-    setArenaFadingOut(false);
-    setPendingClashState(null);
+    setActiveClashOverlay(null);
     if (gameState.mode === 'online' && activeRoomCode) {
       if (roomStatus === 'waiting' && myOnlineSeat === 'p1') {
         await cancelWaitingRoom(activeRoomCode).catch(() => {});
@@ -785,16 +866,15 @@ function ApexDiceApp() {
 
   return (
     <div className={screen === 'title' ? 'min-h-screen bg-[#0D1A18] text-[#F1ECE1]' : 'min-h-screen bg-white text-slate-900'}>
-      {/* STICK-FIGURE CLASH ARENA OVERLAY (Connected to "Clash!" Button) */}
-      {pendingClashState?.lastClash && (
+      {/* TURN-WISE STICK-FIGURE CLASH ARENA OVERLAY (Connected to "Clash!" Button) */}
+      {showStickmanArena && (
         <StickFigureClashCanvas
-          clash={pendingClashState.lastClash}
-          p1Name={pendingClashState.players.p1.name}
-          p2Name={pendingClashState.players.p2.name}
-          isKoBlow={
-            pendingClashState.phase === 'round_over' || pendingClashState.phase === 'match_over'
-          }
+          gameState={gameState}
+          myOnlineSeat={myOnlineSeat}
+          clashOutcome={activeClashOverlay?.clash ?? null}
+          isKoBlow={activeClashOverlay?.isKoBlow ?? false}
           soundEnabled={!muted}
+          onRollDice={handleRollClashDice}
           onComplete={handleClashAnimationComplete}
         />
       )}
@@ -804,6 +884,11 @@ function ApexDiceApp() {
           aiDifficulty={aiDifficulty}
           profile={profile}
           authBusy={authBusy}
+          authError={authError}
+          isAdmin={isAdmin}
+          announcementBanner={globalConfig.announcementBanner}
+          maintenanceMode={globalConfig.maintenanceMode}
+          onDismissAuthError={() => setAuthError('')}
           onChangeAiDifficulty={setAiDifficulty}
           onGuestLogin={handleGuestLogin}
           onGoogleLogin={handleGoogleLogin}
@@ -817,11 +902,12 @@ function ApexDiceApp() {
           onOpenOnline={() => setOnlineOpen(true)}
           onOpenCustom={() => setCustomOpen(true)}
           onOpenGuide={() => setGuideOpen(true)}
+          onOpenAdmin={() => setAdminOpen(true)}
         />
       ) : (
         <div
           className={`max-w-[1320px] mx-auto px-3 sm:px-6 py-4 space-y-4 transition-opacity duration-200 ${
-            arenaFadingOut || pendingClashState ? 'opacity-0 pointer-events-none' : 'opacity-100'
+            showStickmanArena ? 'opacity-0 pointer-events-none' : 'opacity-100'
           }`}
         >
           {/* Clean Minimal White Header Bar */}
@@ -1070,7 +1156,7 @@ function ApexDiceApp() {
               <BattleBar
                 state={gameState}
                 myOnlineSeat={myOnlineSeat}
-                isRollingClash={arenaFadingOut || Boolean(pendingClashState)}
+                isRollingClash={showStickmanArena}
                 onLockReady={handleLockReady}
                 onNextClash={handleNextClash}
                 onNextRoundShop={handleNextRoundShop}
@@ -1125,6 +1211,19 @@ function ApexDiceApp() {
                 <BookOpen className="w-4 h-4 text-amber-600" aria-hidden="true" />
                 Open Rulebook &amp; Codex
               </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScreen('playing');
+                    setAdminOpen(true);
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 font-semibold text-sm cursor-pointer"
+                >
+                  <Shield className="w-4 h-4 text-amber-400" aria-hidden="true" />
+                  Open Admin Panel
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void handleLeaveArenaToTitle()}
@@ -1316,11 +1415,13 @@ function ApexDiceApp() {
         recentMatches={recentMatches}
         leaderboard={leaderboard}
         authBusy={authBusy}
+        authError={authError}
         anonymousAuthNotice={anonymousAuthNotice}
         onClose={() => setProfileOpen(false)}
+        onDismissAuthError={() => setAuthError('')}
         onGuestLogin={handleGuestLogin}
-        onGoogleLogin={handleGoogleLogin}
-        onUpgradeGuestToGoogle={handleUpgradeGuestToGoogle}
+        onGoogleLogin={() => handleGoogleLogin().catch(() => {})}
+        onUpgradeGuestToGoogle={() => handleUpgradeGuestToGoogle().catch(() => {})}
         onSignOut={handleSignOut}
         onSaveIdentity={handleSaveIdentity}
         onRefreshLeaderboard={handleRefreshLeaderboard}
@@ -1347,6 +1448,10 @@ function ApexDiceApp() {
         authLoading={authLoading}
         config={matchConfig}
         initialJoinCode={initialRoomCode}
+        isBanned={Boolean(profile?.isBanned)}
+        banReason={profile?.banReason}
+        maintenanceMode={globalConfig.maintenanceMode}
+        isAdmin={isAdmin}
         onClose={() => setOnlineOpen(false)}
         onSignIn={async () => {
           await handleUpgradeGuestToGoogle();
@@ -1354,8 +1459,7 @@ function ApexDiceApp() {
         onSignOut={handleSignOut}
         onRoomEntered={(code, seat) => {
           clearTimers();
-          setArenaFadingOut(false);
-          setPendingClashState(null);
+          setActiveClashOverlay(null);
           lastAnimatedClashKeyRef.current = '';
           matchSessionIdRef.current = `m_${Date.now().toString(36)}_${code}`;
           recordedMatchIdRef.current = '';
@@ -1369,6 +1473,31 @@ function ApexDiceApp() {
         onOpenCustomSetup={() => {
           setOnlineOpen(false);
           setCustomOpen(true);
+        }}
+      />
+
+      <AdminPanelModal
+        open={adminOpen}
+        user={user}
+        globalConfig={globalConfig}
+        onClose={() => setAdminOpen(false)}
+        onGlobalConfigUpdated={(cfg) => {
+          setGlobalConfig(cfg);
+          setMatchConfig((prev) => ({
+            ...prev,
+            maxHealth: cfg.defaultMaxHealth,
+            startingCredits: cfg.defaultStartingCredits,
+            creditsPerTurn: cfg.defaultCreditsPerTurn,
+            targetWins: cfg.defaultTargetWins,
+          }));
+        }}
+        onRefreshMyProfile={() => {
+          if (user) {
+            void loadOrCreateCloudProfile(user).then((p) => {
+              setProfile(p);
+              return hydrateCareerData(user, p);
+            });
+          }
         }}
       />
     </div>

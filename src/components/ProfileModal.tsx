@@ -5,6 +5,7 @@ import {
   Check,
   Coins,
   Crown,
+  ExternalLink,
   Flame,
   History,
   LogIn,
@@ -32,6 +33,7 @@ import {
   PlayerProfile,
   TITLE_TAGS,
 } from '../game/profileStats';
+import { getFirebaseAuthConsoleUrl } from '../services/profileService';
 import { AvatarEmblem } from './AvatarEmblem';
 
 type ProfileTab = 'overview' | 'history' | 'badges' | 'leaderboard';
@@ -43,8 +45,10 @@ interface ProfileModalProps {
   recentMatches: MatchHistoryEntry[];
   leaderboard: PlayerProfile[];
   authBusy: boolean;
+  authError?: string;
   anonymousAuthNotice: boolean;
   onClose: () => void;
+  onDismissAuthError?: () => void;
   onGuestLogin: () => Promise<void>;
   onGoogleLogin: () => Promise<void>;
   onUpgradeGuestToGoogle: () => Promise<void>;
@@ -64,8 +68,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   recentMatches,
   leaderboard,
   authBusy,
+  authError = '',
   anonymousAuthNotice,
   onClose,
+  onDismissAuthError,
   onGuestLogin,
   onGoogleLogin,
   onUpgradeGuestToGoogle,
@@ -259,6 +265,39 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {authError && (
+            <div
+              role="alert"
+              data-testid="profile-auth-error"
+              className="rounded-xl bg-rose-50 border border-rose-300 px-4 py-3 text-xs text-rose-800 space-y-1.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-medium leading-relaxed">{authError}</span>
+                {onDismissAuthError && (
+                  <button
+                    type="button"
+                    onClick={onDismissAuthError}
+                    aria-label="Dismiss sign-in notice"
+                    className="text-rose-500 hover:text-rose-800 p-0.5 shrink-0 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              {authError.includes('Authorized domains') && (
+                <a
+                  href={getFirebaseAuthConsoleUrl()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-amber-800 hover:text-amber-950 font-bold underline underline-offset-2"
+                >
+                  Open Firebase Authorized Domains
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </a>
+              )}
+            </div>
+          )}
+
           {!profile && tab !== 'leaderboard' ? (
             <div className="rounded-2xl bg-slate-50 border-2 border-slate-200 p-6 text-center max-w-lg mx-auto space-y-4">
               <div className="w-12 h-12 rounded-2xl bg-amber-100 border border-amber-300 mx-auto flex items-center justify-center">

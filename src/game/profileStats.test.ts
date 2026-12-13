@@ -8,8 +8,10 @@ import {
   lockPlayerReady,
   performShopRoll,
   resolveCoinToss,
+  rollPlayerClashDice,
 } from './engine';
 import {
+  ADMIN_EMAIL,
   applyMatchToProfile,
   computeClashWinRate,
   computeKdRatio,
@@ -18,7 +20,9 @@ import {
   formatKdRatio,
   getArenaRankFromRating,
   getCareerMilestones,
+  isAdminEmail,
   mergeLeaderboardEntries,
+  sanitizeArenaGlobalConfig,
 } from './profileStats';
 
 function sequenceRng(values: number[]): () => number {
@@ -117,10 +121,18 @@ test('engine seatStats tracks live match kills, deaths, damage dealt, and coin t
 
   // Deal 6 dmg per hit until P2 falls (4 hits of 6 -> 24 dmg vs 20 HP)
   for (let i = 0; i < 4 && state.phase === 'attack_select'; i++) {
-    state = lockPlayerReady(state, 'p1', '0.0', sequenceRng([0.99, 0.0]));
-    state = lockPlayerReady(state, 'p2', '0.0', sequenceRng([0.99, 0.0]));
+    state = lockPlayerReady(state, 'p1', '0.0');
+    state = lockPlayerReady(state, 'p2', '0.0');
+    state = rollPlayerClashDice(state, 'p1', sequenceRng([0.99]));
+    state = rollPlayerClashDice(state, 'p2', sequenceRng([0.0]));
     if (state.phase === 'clash_result') {
-      state = { ...state, phase: 'attack_select', readyForClash: { p1: false, p2: false } };
+      state = {
+        ...state,
+        phase: 'attack_select',
+        readyForClash: { p1: false, p2: false },
+        clashRollSeat: 'p1',
+        clashRolls: { p1: null, p2: null },
+      };
     }
   }
 
@@ -146,4 +158,26 @@ test('mergeLeaderboardEntries ranks active profile cleanly alongside arena rival
   const board = mergeLeaderboardEntries([], highProfile);
   assert.equal(board[0].uid, 'top_user');
   assert.ok(board.length >= 5);
+});
+
+test('isAdminEmail requires verified admin email and sanitizeArenaGlobalConfig clamps ruleset', () => {
+  assert.equal(isAdminEmail(ADMIN_EMAIL, true), true);
+  assert.equal(isAdminEmail('MINECRAFT132985@GMAIL.COM', true), true);
+  assert.equal(isAdminEmail(ADMIN_EMAIL, false), false);
+  assert.equal(isAdminEmail('other@example.com', true), false);
+
+  const sanitized = sanitizeArenaGlobalConfig({
+    announcementBanner: '  Weekend Tournament Live!  ',
+    maintenanceMode: true,
+    defaultMaxHealth: 999,
+    defaultStartingCredits: -5,
+    defaultCreditsPerTurn: 99,
+    defaultTargetWins: 0,
+  });
+  assert.equal(sanitized.announcementBanner, 'Weekend Tournament Live!');
+  assert.equal(sanitized.maintenanceMode, true);
+  assert.equal(sanitized.defaultMaxHealth, 200);
+  assert.equal(sanitized.defaultStartingCredits, 0);
+  assert.equal(sanitized.defaultCreditsPerTurn, 10);
+  assert.equal(sanitized.defaultTargetWins, 1);
 });

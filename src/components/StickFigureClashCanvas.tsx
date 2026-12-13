@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ClashOutcome, HandClashSnapshot, HandItemKind } from '../game/types';
+import { Dices, ShieldAlert, Sparkles } from 'lucide-react';
+import { getSkillRollInfo } from '../game/engine';
+import { ClashOutcome, DiceRollOutcome, GameState, HandClashSnapshot, HandItemKind, SeatId } from '../game/types';
 import { soundFx } from '../utils/sound';
 
 interface StickFigureClashCanvasProps {
-  clash: ClashOutcome;
-  p1Name: string;
-  p2Name: string;
+  gameState: GameState;
+  myOnlineSeat: SeatId | null;
+  clashOutcome: ClashOutcome | null;
   isKoBlow?: boolean;
   soundEnabled: boolean;
+  onRollDice: (seat: SeatId) => void;
   onComplete: () => void;
 }
 
@@ -43,13 +46,14 @@ interface FloatingLabel {
   duration: number;
 }
 
-const TOTAL_DURATION_MS = 3900;
-const DICE_LOCK_MS = 1200;
-const WINDUP_START_MS = 1040;
-const THROW_START_MS = 1300;
-const CENTER_MEET_MS = 1840;
-const IMPACT_MS = 2320;
-const FADE_OUT_START_MS = 3500;
+// Stage 2 timing after BOTH players have locked in their dice rolls:
+const POST_ROLL_HOLD_MS = 1000; // Wait 1 full second after both rolled so both see final numbers
+const WINDUP_START_MS = 1000;
+const THROW_START_MS = 1220;
+const CENTER_MEET_MS = 1760;
+const IMPACT_MS = 2240;
+const FADE_OUT_START_MS = 3400;
+const TOTAL_ATTACK_MS = 3750;
 
 function easeOutCubic(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -79,7 +83,6 @@ function drawSwordShape(
     ctx.shadowBlur = 14;
   }
 
-  // Sharp tapered steel blade
   ctx.beginPath();
   ctx.moveTo(0, -4);
   ctx.lineTo(48, -3.2);
@@ -93,7 +96,6 @@ function drawSwordShape(
   ctx.strokeStyle = '#000000';
   ctx.stroke();
 
-  // Metallic glint edge + fuller line
   ctx.shadowBlur = 0;
   ctx.beginPath();
   ctx.moveTo(4, -1.4);
@@ -109,7 +111,6 @@ function drawSwordShape(
   ctx.strokeStyle = '#64748B';
   ctx.stroke();
 
-  // Bold crossguard
   ctx.beginPath();
   ctx.moveTo(0, -13);
   ctx.lineTo(0, 13);
@@ -118,7 +119,6 @@ function drawSwordShape(
   ctx.strokeStyle = '#000000';
   ctx.stroke();
 
-  // Grip + pommel
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.lineTo(-16, 0);
@@ -134,12 +134,7 @@ function drawSwordShape(
   ctx.restore();
 }
 
-function drawHealShape(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  pulsing = false,
-) {
+function drawHealShape(ctx: CanvasRenderingContext2D, x: number, y: number, pulsing = false) {
   ctx.save();
   ctx.translate(x, y);
 
@@ -148,7 +143,6 @@ function drawHealShape(
     ctx.shadowBlur = 18;
   }
 
-  // Potion flask
   ctx.beginPath();
   ctx.arc(0, 4, 14, 0, Math.PI * 2);
   ctx.fillStyle = '#D1FAE5';
@@ -157,13 +151,11 @@ function drawHealShape(
   ctx.strokeStyle = '#047857';
   ctx.stroke();
 
-  // Flask neck
   ctx.beginPath();
   ctx.rect(-4.5, -15, 9, 6);
   ctx.fillStyle = '#047857';
   ctx.fill();
 
-  // Emerald cross
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#059669';
   ctx.fillRect(-2.6, -2.5, 5.2, 13);
@@ -195,14 +187,17 @@ function drawStickFigure(
     groundY: number;
     facing: 1 | -1;
     name: string;
-    hands: HandClashSnapshot;
-    elapsed: number;
+    stanceLabel: string;
+    hasHealOffhand: boolean;
+    globalTime: number;
+    attackElapsed: number | null;
     hasThrownSword: boolean;
     windupProgress: number;
     throwProgress: number;
     isHit: boolean;
     hitProgress: number;
     isHealing: boolean;
+    isActiveTurnHighlight: boolean;
   },
 ) {
   const {
@@ -210,17 +205,20 @@ function drawStickFigure(
     groundY,
     facing,
     name,
-    hands,
-    elapsed,
+    stanceLabel,
+    hasHealOffhand,
+    globalTime,
+    attackElapsed,
     hasThrownSword,
     windupProgress,
     throwProgress,
     isHit,
     hitProgress,
     isHealing,
+    isActiveTurnHighlight,
   } = params;
 
-  const breath = Math.sin(elapsed * 0.0065) * 2.4;
+  const breath = Math.sin(globalTime * 0.0065) * 2.4;
   const hitRecoil = isHit ? Math.sin(Math.min(1, hitProgress) * Math.PI) * 28 * -facing : 0;
   const windupPull = windupProgress > 0 && throwProgress === 0 ? -10 * windupProgress * facing : 0;
   const lunge =
@@ -242,10 +240,22 @@ function drawStickFigure(
     ? -8 * windupProgress * facing
     : 3 * facing;
 
-  // Healing emerald aura behind stick figure
-  if (isHealing && elapsed >= DICE_LOCK_MS && elapsed <= 2850) {
-    const healT = (elapsed - DICE_LOCK_MS) / 1650;
-    const pulse = 0.72 + 0.28 * Math.sin(elapsed * 0.016);
+  // Turn highlight glow on floor during turn-wise rolling
+  if (isActiveTurnHighlight) {
+    ctx.save();
+    const pulse = 0.7 + 0.3 * Math.sin(globalTime * 0.008);
+    ctx.strokeStyle = `rgba(217, 119, 6, ${0.55 * pulse})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(x, groundY + 1, 44, 7.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Healing emerald aura behind stick figure during attack phase
+  if (isHealing && attackElapsed !== null && attackElapsed >= POST_ROLL_HOLD_MS && attackElapsed <= 2750) {
+    const healT = (attackElapsed - POST_ROLL_HOLD_MS) / 1650;
+    const pulse = 0.72 + 0.28 * Math.sin(globalTime * 0.016);
     const alpha = Math.max(0, (1 - healT * 0.75) * 0.42);
 
     ctx.save();
@@ -266,7 +276,7 @@ function drawStickFigure(
     ctx.restore();
   }
 
-  // Crisp grounded shadow oval on the black line
+  // Ground shadow oval
   ctx.save();
   ctx.fillStyle = 'rgba(0, 0, 0, 0.13)';
   ctx.beginPath();
@@ -274,7 +284,7 @@ function drawStickFigure(
   ctx.fill();
   ctx.restore();
 
-  // Stick figure body — bold, solid black martial silhouette
+  // Bold solid black stick figure
   ctx.save();
   ctx.strokeStyle = '#000000';
   ctx.fillStyle = '#FFFFFF';
@@ -285,7 +295,6 @@ function drawStickFigure(
   const shX = x + torsoLean;
   const hdX = x + torsoLean * 1.25;
 
-  // Dynamic martial bent-knee legs
   const frontFootX = x + (28 + (throwProgress > 0 && throwProgress < 0.8 ? 10 : 0)) * facing;
   const backFootX = x - 28 * facing;
   const frontKneeX = x + 22 * facing;
@@ -301,19 +310,16 @@ function drawStickFigure(
   ctx.lineTo(frontFootX, groundY);
   ctx.stroke();
 
-  // Torso
   ctx.beginPath();
   ctx.moveTo(x, hipY);
   ctx.lineTo(shX, shoulderY);
   ctx.stroke();
 
-  // Head (clean crisp white fill + bold black outline)
   ctx.beginPath();
   ctx.arc(hdX, headY, 20.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Expressive arm geometry (windup -> explosive throw follow-through)
   let frontExtend = 34 * facing;
   let frontLift = 4;
   if (windupProgress > 0 && throwProgress === 0) {
@@ -329,7 +335,7 @@ function drawStickFigure(
 
   const backExtend = -28 * facing;
   const backLift =
-    isHealing && elapsed >= DICE_LOCK_MS
+    isHealing && attackElapsed !== null && attackElapsed >= POST_ROLL_HOLD_MS
       ? -28
       : throwProgress > 0 && throwProgress < 0.85
       ? 16
@@ -340,7 +346,6 @@ function drawStickFigure(
   const backHandX = shX + backExtend;
   const backHandY = shoulderY + backLift;
 
-  // Arms with natural elbow bend
   ctx.beginPath();
   ctx.moveTo(shX, shoulderY + 5);
   ctx.lineTo(shX + frontExtend * 0.52, shoulderY + 18 + frontLift * 0.35);
@@ -352,8 +357,6 @@ function drawStickFigure(
   ctx.stroke();
   ctx.restore();
 
-  // Draw main throwing Sword + optional off-hand Healing Potion
-  const hasOffhandUtility = hands.rightKind === 'heal';
   if (!hasThrownSword) {
     const swordAngle =
       windupProgress > 0 && throwProgress === 0
@@ -365,13 +368,13 @@ function drawStickFigure(
         : Math.PI + 0.24;
     drawHandItem(ctx, 'sword', frontHandX, frontHandY, facing, { swordAngle });
   }
-  if (hasOffhandUtility) {
-    drawHandItem(ctx, hands.rightKind, backHandX, backHandY, facing, {
-      healPulse: isHealing && hands.rightKind === 'heal' && elapsed >= DICE_LOCK_MS,
+  if (hasHealOffhand) {
+    drawHandItem(ctx, 'heal', backHandX, backHandY, facing, {
+      healPulse: isHealing && attackElapsed !== null && attackElapsed >= POST_ROLL_HOLD_MS,
     });
   }
 
-  // Player Gamertag directly above head
+  // Player Gamertag above head
   ctx.save();
   ctx.font = '900 19px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   ctx.textAlign = 'center';
@@ -379,11 +382,11 @@ function drawStickFigure(
   ctx.fillStyle = '#000000';
   ctx.fillText(name, hdX, headY - 30);
 
-  // Single chosen skill name + formula neatly below ground line
+  // Chosen skill + formula neatly below ground line
   ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
   ctx.fillStyle = '#334155';
   ctx.textBaseline = 'top';
-  ctx.fillText(hands.stanceLabel, baseX, groundY + 14);
+  ctx.fillText(stanceLabel, baseX, groundY + 14);
   ctx.restore();
 
   return {
@@ -395,122 +398,217 @@ function drawStickFigure(
   };
 }
 
-function drawOverheadDiceBox(
+function drawSingleDieSlot(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  displayNumber: number,
-  locked: boolean,
+  size: number,
+  label: string,
+  state: 'waiting' | 'spinning' | 'locked' | 'bonus',
   highlight: 'win' | 'lose' | 'tie' | 'neutral',
-  elapsed: number,
+  globalTime: number,
 ) {
   ctx.save();
-
-  let scale = 1;
-  let rot = 0;
-  if (!locked) {
-    rot = Math.sin(elapsed * 0.06) * 0.1;
-    scale = 1 + Math.sin(elapsed * 0.045) * 0.05;
-  } else {
-    const sinceLock = elapsed - DICE_LOCK_MS;
-    if (sinceLock < 260) {
-      scale = 1 + Math.sin((sinceLock / 260) * Math.PI) * 0.28;
-    }
-  }
-
   ctx.translate(x, y);
-  ctx.rotate(rot);
-  ctx.scale(scale, scale);
-
-  const boxW = 66;
-  const boxH = 66;
-  const r = 14;
-
-  // Lock pulse ring right when dice lock
-  if (locked) {
-    const sinceLock = elapsed - DICE_LOCK_MS;
-    if (sinceLock >= 0 && sinceLock < 360) {
-      const t = sinceLock / 360;
-      ctx.strokeStyle =
-        highlight === 'win'
-          ? `rgba(217, 119, 6, ${1 - t})`
-          : highlight === 'tie'
-          ? `rgba(234, 179, 8, ${1 - t})`
-          : `rgba(15, 23, 42, ${(1 - t) * 0.5})`;
-      ctx.lineWidth = 3 * (1 - t);
-      ctx.beginPath();
-      ctx.roundRect(-boxW / 2 - t * 14, -boxH / 2 - t * 14, boxW + t * 28, boxH + t * 28, r + 6);
-      ctx.stroke();
-    }
+  if (state === 'spinning') {
+    ctx.rotate(Math.sin(globalTime * 0.055) * 0.14);
+    ctx.scale(1.06, 1.06);
   }
 
-  ctx.shadowColor = 'rgba(15, 23, 42, 0.14)';
-  ctx.shadowBlur = 14;
-  ctx.shadowOffsetY = 5;
+  const r = 10;
+  ctx.shadowColor = 'rgba(15, 23, 42, 0.12)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
 
   ctx.beginPath();
-  ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, r);
-  ctx.fillStyle =
-    !locked
-      ? '#FFFFFF'
-      : highlight === 'win'
-      ? '#FEF3C7'
-      : highlight === 'tie'
-      ? '#FEF9C3'
-      : '#FFFFFF';
+  ctx.roundRect(-size / 2, -size / 2, size, size, r);
+  if (state === 'waiting') {
+    ctx.fillStyle = '#F8FAFC';
+  } else if (state === 'bonus') {
+    ctx.fillStyle = '#FFFBEB';
+  } else if (state === 'locked' && highlight === 'win') {
+    ctx.fillStyle = '#FEF3C7';
+  } else if (state === 'locked' && highlight === 'tie') {
+    ctx.fillStyle = '#FEF9C3';
+  } else {
+    ctx.fillStyle = '#FFFFFF';
+  }
   ctx.fill();
 
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
-  ctx.lineWidth = locked ? 3.8 : 2.8;
-  ctx.strokeStyle =
-    !locked
-      ? '#000000'
-      : highlight === 'win'
-      ? '#D97706'
-      : highlight === 'tie'
-      ? '#CA8A04'
-      : highlight === 'lose'
-      ? '#94A3B8'
-      : '#000000';
+  ctx.lineWidth = state === 'waiting' ? 2 : 3;
+  if (state === 'waiting') {
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = '#94A3B8';
+  } else if (state === 'bonus') {
+    ctx.strokeStyle = '#F59E0B';
+  } else if (state === 'spinning') {
+    ctx.strokeStyle = '#D97706';
+  } else if (highlight === 'win') {
+    ctx.strokeStyle = '#D97706';
+  } else if (highlight === 'tie') {
+    ctx.strokeStyle = '#CA8A04';
+  } else if (highlight === 'lose') {
+    ctx.strokeStyle = '#94A3B8';
+  } else {
+    ctx.strokeStyle = '#0F172A';
+  }
   ctx.stroke();
+  ctx.setLineDash([]);
 
-  ctx.font = '900 32px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+  ctx.font = `900 ${Math.round(size * 0.5)}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle =
-    !locked
-      ? '#000000'
-      : highlight === 'win'
+    state === 'waiting'
+      ? '#94A3B8'
+      : highlight === 'win' || state === 'bonus'
       ? '#B45309'
       : highlight === 'tie'
       ? '#A16207'
       : highlight === 'lose'
-      ? '#64748B'
-      : '#000000';
-  ctx.fillText(String(displayNumber), 0, 2);
+      ? '#475569'
+      : '#0F172A';
+  ctx.fillText(label, 0, 1);
+  ctx.restore();
+}
 
-  ctx.font = '800 10px system-ui, -apple-system, sans-serif';
-  ctx.fillStyle = '#64748B';
-  ctx.fillText(locked ? 'ROLL' : 'ROLLING', 0, -boxH / 2 - 11);
+function drawMultiDiceTray(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  centerY: number,
+  diceCount: number,
+  roll: DiceRollOutcome | null,
+  isSpinning: boolean,
+  isActiveSeat: boolean,
+  highlight: 'win' | 'lose' | 'tie' | 'neutral',
+  globalTime: number,
+) {
+  const baseCount = Math.max(1, diceCount);
+  const diceValues: Array<{ label: string; isBonus: boolean }> = [];
 
+  if (roll) {
+    for (const d of roll.baseDice) diceValues.push({ label: String(d), isBonus: false });
+    for (const b of roll.bonusDice) diceValues.push({ label: `+${b}`, isBonus: true });
+  } else {
+    const tick = Math.floor(globalTime / 55);
+    for (let i = 0; i < baseCount; i++) {
+      diceValues.push({
+        label: isSpinning ? String(((tick + i * 2) % 6) + 1) : '?',
+        isBonus: false,
+      });
+    }
+  }
+
+  const slotSize = diceValues.length >= 4 ? 42 : 48;
+  const gap = 8;
+  const totalW = diceValues.length * slotSize + (diceValues.length - 1) * gap;
+  const startX = centerX - totalW / 2 + slotSize / 2;
+
+  diceValues.forEach((d, idx) => {
+    const sx = startX + idx * (slotSize + gap);
+    const slotState = isSpinning
+      ? 'spinning'
+      : roll
+      ? d.isBonus
+        ? 'bonus'
+        : 'locked'
+      : 'waiting';
+    drawSingleDieSlot(ctx, sx, centerY, slotSize, d.label, slotState, highlight, globalTime);
+  });
+
+  // Total badge right above the individual dice slots
+  ctx.save();
+  ctx.font = '900 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  if (roll) {
+    ctx.fillStyle =
+      highlight === 'win'
+        ? '#B45309'
+        : highlight === 'tie'
+        ? '#A16207'
+        : '#0F172A';
+    const extras: string[] = [];
+    if (roll.flatBonus > 0) extras.push(`+${roll.flatBonus}`);
+    if (roll.pairDoubled) extras.push('Pair!');
+    const extraTxt = extras.length > 0 ? ` (${extras.join(' ')})` : '';
+    ctx.fillText(`TOTAL: ${roll.rawDamage}${extraTxt}`, centerX, centerY - slotSize / 2 - 8);
+  } else if (isSpinning) {
+    ctx.fillStyle = '#D97706';
+    ctx.fillText(`ROLLING ${baseCount}D6...`, centerX, centerY - slotSize / 2 - 8);
+  } else {
+    ctx.fillStyle = isActiveSeat ? '#B45309' : '#64748B';
+    ctx.fillText(
+      isActiveSeat ? `YOUR ROLL (${baseCount}D6)` : `WAITING (${baseCount}D6)`,
+      centerX,
+      centerY - slotSize / 2 - 8,
+    );
+  }
   ctx.restore();
 }
 
 export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
-  clash,
-  p1Name,
-  p2Name,
+  gameState,
+  myOnlineSeat,
+  clashOutcome,
   isKoBlow = false,
   soundEnabled,
+  onRollDice,
   onComplete,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const completedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
+  const onRollDiceRef = useRef(onRollDice);
+  onRollDiceRef.current = onRollDice;
 
   const [fadeOpacity, setFadeOpacity] = useState(0);
+  const [spinningSeat, setSpinningSeat] = useState<SeatId | null>(null);
+  const [countdownText, setCountdownText] = useState<string>('');
+
+  const p1Info = getSkillRollInfo(gameState, 'p1');
+  const p2Info = getSkillRollInfo(gameState, 'p2');
+  const p1Roll = gameState.clashRolls.p1 ?? clashOutcome?.p1Roll ?? null;
+  const p2Roll = gameState.clashRolls.p2 ?? clashOutcome?.p2Roll ?? null;
+  const bothRolled = Boolean(p1Roll && p2Roll && clashOutcome);
+
+  const liveRef = useRef({
+    gameState,
+    clashOutcome,
+    p1Info,
+    p2Info,
+    p1Roll,
+    p2Roll,
+    isKoBlow,
+    soundEnabled,
+    spinningSeat,
+  });
+  liveRef.current = {
+    gameState,
+    clashOutcome,
+    p1Info,
+    p2Info,
+    p1Roll,
+    p2Roll,
+    isKoBlow,
+    soundEnabled,
+    spinningSeat,
+  };
+
+  const attackStartedAtRef = useRef<number | null>(null);
+  const sparksRef = useRef<Spark[]>([]);
+  const ringsRef = useRef<ShockwaveRing[]>([]);
+  const floatLabelsRef = useRef<FloatingLabel[]>([]);
+  const flagsRef = useRef({
+    diceLocked: false,
+    throwDust: false,
+    centerBurst: false,
+    impactBurst: false,
+    fadeOutStarted: false,
+  });
 
   const triggerComplete = () => {
     if (completedRef.current) return;
@@ -518,6 +616,58 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
     onCompleteRef.current();
   };
 
+  const triggerSeatRoll = (seat: SeatId) => {
+    if (spinningSeat) return;
+    const count = seat === 'p1' ? p1Info.diceCount : p2Info.diceCount;
+    if (soundEnabled) soundFx.playDiceRoll(count);
+    setSpinningSeat(seat);
+    window.setTimeout(() => {
+      setSpinningSeat(null);
+      onRollDiceRef.current(seat);
+    }, 380);
+  };
+
+  // Auto-roll P2 after P1 rolls in Robot AI / Demo Tutor modes
+  useEffect(() => {
+    if (
+      gameState.phase !== 'clash_roll' ||
+      gameState.clashRollSeat !== 'p2' ||
+      gameState.clashRolls.p2 !== null ||
+      (gameState.mode !== 'ai' && gameState.mode !== 'demo') ||
+      spinningSeat !== null
+    ) {
+      return;
+    }
+    const waitTimer = window.setTimeout(() => {
+      if (liveRef.current.soundEnabled) {
+        soundFx.playDiceRoll(liveRef.current.p2Info.diceCount);
+      }
+      setSpinningSeat('p2');
+      window.setTimeout(() => {
+        setSpinningSeat(null);
+        onRollDiceRef.current('p2');
+      }, 420);
+    }, 520);
+
+    return () => window.clearTimeout(waitTimer);
+  }, [gameState.clashRollSeat, gameState.clashRolls.p2, gameState.mode, gameState.phase, spinningSeat]);
+
+  // Brief 1-second countdown label when both players finish rolling before attack launches
+  useEffect(() => {
+    if (!bothRolled || !clashOutcome) {
+      setCountdownText('');
+      return;
+    }
+    setCountdownText(
+      `Both Rolled: ${clashOutcome.p1Roll.rawDamage} vs ${clashOutcome.p2Roll.rawDamage} — Attacking in 1s...`,
+    );
+    const t = window.setTimeout(() => {
+      setCountdownText('');
+    }, POST_ROLL_HOLD_MS);
+    return () => window.clearTimeout(t);
+  }, [bothRolled, clashOutcome]);
+
+  // Continuous 60fps canvas loop covering Stage 1 (turn-wise rolls) + Stage 2 (1s hold + attack)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -525,23 +675,8 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
     if (!ctx) return;
 
     const fadeInRaf = requestAnimationFrame(() => setFadeOpacity(1));
-
-    const startTime = performance.now();
-    let lastFrameTime = startTime;
+    let lastFrameTime = performance.now();
     let rafId = 0;
-
-    const sparks: Spark[] = [];
-    const rings: ShockwaveRing[] = [];
-    const floatLabels: FloatingLabel[] = [];
-
-    const flags = {
-      diceStartSfx: false,
-      diceLocked: false,
-      throwDust: false,
-      centerBurst: false,
-      impactBurst: false,
-      fadeOutStarted: false,
-    };
 
     const spawnBurst = (
       x: number,
@@ -555,7 +690,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       for (let i = 0; i < count; i++) {
         const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
         const speed = speedMin + Math.random() * (speedMax - speedMin);
-        sparks.push({
+        sparksRef.current.push({
           x,
           y,
           vx: Math.cos(angle) * speed,
@@ -571,7 +706,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
 
     const spawnDust = (x: number, groundY: number, dir: -1 | 1, count = 8) => {
       for (let i = 0; i < count; i++) {
-        sparks.push({
+        sparksRef.current.push({
           x: x + (Math.random() - 0.5) * 20,
           y: groundY - 3 - Math.random() * 6,
           vx: dir * (40 + Math.random() * 95),
@@ -587,7 +722,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
 
     const spawnHealParticles = (x: number, groundY: number) => {
       for (let i = 0; i < 18; i++) {
-        sparks.push({
+        sparksRef.current.push({
           x: x + (Math.random() - 0.5) * 86,
           y: groundY - 18 - Math.random() * 115,
           vx: (Math.random() - 0.5) * 20,
@@ -615,16 +750,21 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
     resize();
     window.addEventListener('resize', resize);
 
-    const p1WinsClash = clash.winnerSeat === 'p1';
-    const p2WinsClash = clash.winnerSeat === 'p2';
-    const isParryTie = clash.isSwordTie || clash.winnerSeat === 'tie';
-    const p1Healed = clash.p1Hands.healedAmount;
-    const p2Healed = clash.p2Hands.healedAmount;
-
     const render = (now: number) => {
-      const elapsed = now - startTime;
       const dt = Math.min(50, now - lastFrameTime) / 1000;
       lastFrameTime = now;
+
+      const {
+        gameState: gs,
+        clashOutcome: clash,
+        p1Info: info1,
+        p2Info: info2,
+        p1Roll: roll1,
+        p2Roll: roll2,
+        isKoBlow: koFlag,
+        soundEnabled: sfxEnabled,
+        spinningSeat: activeSpinSeat,
+      } = liveRef.current;
 
       const width = window.innerWidth;
       const height = window.innerHeight;
@@ -634,200 +774,185 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       const centerX = Math.round(width * 0.5);
       const flightY = groundY - 126;
 
-      // 1. Start dice roll SFX once
-      if (!flags.diceStartSfx) {
-        flags.diceStartSfx = true;
-        if (soundEnabled) soundFx.playDiceRoll(4);
+      // Latch attack timeline once BOTH rolls exist and clashOutcome is finalized
+      if (clash && roll1 && roll2 && attackStartedAtRef.current === null) {
+        attackStartedAtRef.current = now;
       }
 
-      // 2. Dice lock event at 1.2s
-      if (!flags.diceLocked && elapsed >= DICE_LOCK_MS) {
-        flags.diceLocked = true;
-        if (p1Healed > 0) {
-          spawnHealParticles(p1X, groundY);
-          floatLabels.push({
-            x: p1X,
-            y: groundY - 210,
-            text: `+${p1Healed} HP`,
-            color: '#059669',
-            createdAt: elapsed,
-            duration: 1450,
-          });
-        }
-        if (p2Healed > 0) {
-          spawnHealParticles(p2X, groundY);
-          floatLabels.push({
-            x: p2X,
-            y: groundY - 210,
-            text: `+${p2Healed} HP`,
-            color: '#059669',
-            createdAt: elapsed,
-            duration: 1450,
-          });
-        }
-        if ((p1Healed > 0 || p2Healed > 0) && soundEnabled) {
-          soundFx.playCoinBuy();
-        }
-      }
+      const attackElapsed =
+        attackStartedAtRef.current !== null ? now - attackStartedAtRef.current : null;
 
-      // 3. Throw lunge ground dust puffs
-      if (!flags.throwDust && elapsed >= THROW_START_MS) {
-        flags.throwDust = true;
-        spawnDust(p1X - 18, groundY, -1, 7);
-        spawnDust(p2X + 18, groundY, 1, 7);
-      }
+      const p1WinsClash = clash?.winnerSeat === 'p1';
+      const p2WinsClash = clash?.winnerSeat === 'p2';
+      const isParryTie = Boolean(clash && (clash.isSwordTie || clash.winnerSeat === 'tie'));
+      const p1Healed = clash?.p1Hands.healedAmount ?? 0;
+      const p2Healed = clash?.p2Hands.healedAmount ?? 0;
 
-      // 4. Center mid-air sword clash burst (Parry Draw OR Higher Sword Slicing Through!)
-      if (!flags.centerBurst && elapsed >= CENTER_MEET_MS) {
-        flags.centerBurst = true;
-        if (isParryTie) {
-          spawnBurst(
-            centerX,
-            flightY,
-            34,
-            ['#FACC15', '#F59E0B', '#FEF08A', '#000000'],
-            130,
-            400,
-            'line',
-          );
-          rings.push({
-            x: centerX,
-            y: flightY,
-            maxRadius: 96,
-            color: '#EAB308',
-            lineWidth: 6,
-            createdAt: elapsed,
-            duration: 420,
-          });
-          floatLabels.push({
-            x: centerX,
-            y: flightY - 72,
-            text: clash.difference === 0 ? 'CLASH DRAW!' : 'CLASH PARRIED!',
-            subText:
-              clash.difference === 0
-                ? `Exact Tie (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · No Damage`
-                : `Diff 1 (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · No Damage`,
-            color: '#B45309',
-            createdAt: elapsed,
-            duration: 1750,
-          });
-          if (soundEnabled) soundFx.playHit(false);
-        } else {
-          // Higher sword physically slices right through the weaker sword!
-          spawnBurst(
-            centerX,
-            flightY,
-            26,
-            ['#F59E0B', '#FBBF24', '#FEF08A', '#000000'],
-            120,
-            350,
-            'line',
-          );
-          rings.push({
-            x: centerX,
-            y: flightY,
-            maxRadius: 74,
-            color: '#D97706',
-            lineWidth: 5,
-            createdAt: elapsed,
-            duration: 340,
-          });
-          if (soundEnabled) soundFx.playHit(false);
+      if (attackElapsed !== null && clash) {
+        if (!flagsRef.current.diceLocked && attackElapsed >= POST_ROLL_HOLD_MS) {
+          flagsRef.current.diceLocked = true;
+          if (p1Healed > 0) {
+            spawnHealParticles(p1X, groundY);
+            floatLabelsRef.current.push({
+              x: p1X,
+              y: groundY - 210,
+              text: `+${p1Healed} HP`,
+              color: '#059669',
+              createdAt: attackElapsed,
+              duration: 1450,
+            });
+          }
+          if (p2Healed > 0) {
+            spawnHealParticles(p2X, groundY);
+            floatLabelsRef.current.push({
+              x: p2X,
+              y: groundY - 210,
+              text: `+${p2Healed} HP`,
+              color: '#059669',
+              createdAt: attackElapsed,
+              duration: 1450,
+            });
+          }
+          if ((p1Healed > 0 || p2Healed > 0) && sfxEnabled) {
+            soundFx.playCoinBuy();
+          }
         }
-      }
 
-      // 5. Target impact burst (Winner's sword strikes opponent!)
-      if (!flags.impactBurst && !isParryTie && (p1WinsClash || p2WinsClash) && elapsed >= IMPACT_MS) {
-        flags.impactBurst = true;
-        const targetX = p1WinsClash ? p2X : p1X;
-        const targetHands = p1WinsClash ? clash.p2Hands : clash.p1Hands;
-        const hpLost = targetHands.hpLost;
-
-        spawnDust(targetX, groundY, p1WinsClash ? 1 : -1, 10);
-        spawnBurst(
-          targetX,
-          flightY,
-          36,
-          ['#EF4444', '#DC2626', '#F87171', '#000000'],
-          145,
-          420,
-          'line',
-        );
-        rings.push({
-          x: targetX,
-          y: flightY,
-          maxRadius: 94,
-          color: '#DC2626',
-          lineWidth: 6,
-          createdAt: elapsed,
-          duration: 420,
-        });
-        const subParts: string[] = [];
-        if (isKoBlow) subParts.push('KNOCKOUT!');
-        else if (clash.difference >= 4 || Math.max(clash.p1Hands.diceValue, clash.p2Hands.diceValue) >= 10) {
-          subParts.push('CRITICAL SLASH!');
+        if (!flagsRef.current.throwDust && attackElapsed >= THROW_START_MS) {
+          flagsRef.current.throwDust = true;
+          spawnDust(p1X - 18, groundY, -1, 7);
+          spawnDust(p2X + 18, groundY, 1, 7);
         }
-        if (clash.streakBonusApplied > 0) subParts.push(`+${clash.streakBonusApplied} Streak`);
-        if (clash.modifierBonusApplied > 0) subParts.push(`+${clash.modifierBonusApplied} Surge`);
 
-        if (isKoBlow || clash.difference >= 4) {
-          rings.push({
+        if (!flagsRef.current.centerBurst && attackElapsed >= CENTER_MEET_MS) {
+          flagsRef.current.centerBurst = true;
+          if (isParryTie) {
+            spawnBurst(centerX, flightY, 34, ['#FACC15', '#F59E0B', '#FEF08A', '#000000'], 130, 400, 'line');
+            ringsRef.current.push({
+              x: centerX,
+              y: flightY,
+              maxRadius: 96,
+              color: '#EAB308',
+              lineWidth: 6,
+              createdAt: attackElapsed,
+              duration: 420,
+            });
+            floatLabelsRef.current.push({
+              x: centerX,
+              y: flightY - 72,
+              text: clash.difference === 0 ? 'CLASH DRAW!' : 'CLASH PARRIED!',
+              subText:
+                clash.difference === 0
+                  ? `Exact Tie (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · No Damage`
+                  : `Diff 1 (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · No Damage`,
+              color: '#B45309',
+              createdAt: attackElapsed,
+              duration: 1750,
+            });
+            if (sfxEnabled) soundFx.playHit(false);
+          } else {
+            spawnBurst(centerX, flightY, 26, ['#F59E0B', '#FBBF24', '#FEF08A', '#000000'], 120, 350, 'line');
+            ringsRef.current.push({
+              x: centerX,
+              y: flightY,
+              maxRadius: 74,
+              color: '#D97706',
+              lineWidth: 5,
+              createdAt: attackElapsed,
+              duration: 340,
+            });
+            if (sfxEnabled) soundFx.playHit(false);
+          }
+        }
+
+        if (
+          !flagsRef.current.impactBurst &&
+          !isParryTie &&
+          (p1WinsClash || p2WinsClash) &&
+          attackElapsed >= IMPACT_MS
+        ) {
+          flagsRef.current.impactBurst = true;
+          const targetX = p1WinsClash ? p2X : p1X;
+          const targetHands: HandClashSnapshot = p1WinsClash ? clash.p2Hands : clash.p1Hands;
+          const hpLost = targetHands.hpLost;
+
+          spawnDust(targetX, groundY, p1WinsClash ? 1 : -1, 10);
+          spawnBurst(targetX, flightY, 36, ['#EF4444', '#DC2626', '#F87171', '#000000'], 145, 420, 'line');
+          ringsRef.current.push({
             x: targetX,
             y: flightY,
-            maxRadius: 138,
-            color: isKoBlow ? '#F59E0B' : '#EA580C',
-            lineWidth: 5,
-            createdAt: elapsed,
-            duration: 540,
+            maxRadius: 94,
+            color: '#DC2626',
+            lineWidth: 6,
+            createdAt: attackElapsed,
+            duration: 420,
           });
+          const subParts: string[] = [];
+          if (koFlag) subParts.push('KNOCKOUT!');
+          else if (clash.difference >= 4 || Math.max(clash.p1Hands.diceValue, clash.p2Hands.diceValue) >= 10) {
+            subParts.push('CRITICAL SLASH!');
+          }
+          if (clash.streakBonusApplied > 0) subParts.push(`+${clash.streakBonusApplied} Streak`);
+          if (clash.modifierBonusApplied > 0) subParts.push(`+${clash.modifierBonusApplied} Surge`);
+
+          if (koFlag || clash.difference >= 4) {
+            ringsRef.current.push({
+              x: targetX,
+              y: flightY,
+              maxRadius: 138,
+              color: koFlag ? '#F59E0B' : '#EA580C',
+              lineWidth: 5,
+              createdAt: attackElapsed,
+              duration: 540,
+            });
+          }
+
+          floatLabelsRef.current.push({
+            x: targetX,
+            y: groundY - 210,
+            text: koFlag ? `KO! -${hpLost} DMG` : `-${hpLost} DMG`,
+            subText: subParts.length > 0 ? subParts.join(' · ') : undefined,
+            color: '#DC2626',
+            createdAt: attackElapsed,
+            duration: 1450,
+          });
+          if (sfxEnabled) soundFx.playHit(hpLost >= 6 || koFlag);
         }
 
-        floatLabels.push({
-          x: targetX,
-          y: groundY - 210,
-          text: isKoBlow ? `KO! -${hpLost} DMG` : `-${hpLost} DMG`,
-          subText: subParts.length > 0 ? subParts.join(' · ') : undefined,
-          color: '#DC2626',
-          createdAt: elapsed,
-          duration: 1450,
-        });
-        if (soundEnabled) soundFx.playHit(hpLost >= 6 || isKoBlow);
+        if (!flagsRef.current.fadeOutStarted && attackElapsed >= FADE_OUT_START_MS) {
+          flagsRef.current.fadeOutStarted = true;
+          setFadeOpacity(0);
+        }
       }
 
-      // 6. Smooth fade-out before returning to main 4-Quadrant screen
-      if (!flags.fadeOutStarted && elapsed >= FADE_OUT_START_MS) {
-        flags.fadeOutStarted = true;
-        setFadeOpacity(0);
-      }
-
-      // Camera shake on impact / center parry
+      // Camera shake
       let shakeX = 0;
       let shakeY = 0;
-      if (flags.impactBurst && !isParryTie && (p1WinsClash || p2WinsClash)) {
-        const sinceHit = elapsed - IMPACT_MS;
-        if (sinceHit >= 0 && sinceHit < 300) {
-          const amp = 13.5 * (1 - sinceHit / 300);
-          shakeX = (Math.random() - 0.5) * 2 * amp;
-          shakeY = (Math.random() - 0.5) * 2 * amp;
-        }
-      } else if (flags.centerBurst) {
-        const sinceCenter = elapsed - CENTER_MEET_MS;
-        if (sinceCenter >= 0 && sinceCenter < 220) {
-          const amp = (isParryTie ? 8 : 5) * (1 - sinceCenter / 220);
-          shakeX = (Math.random() - 0.5) * 2 * amp;
-          shakeY = (Math.random() - 0.5) * 2 * amp;
+      if (attackElapsed !== null) {
+        if (flagsRef.current.impactBurst && !isParryTie && (p1WinsClash || p2WinsClash)) {
+          const sinceHit = attackElapsed - IMPACT_MS;
+          if (sinceHit >= 0 && sinceHit < 300) {
+            const amp = 13.5 * (1 - sinceHit / 300);
+            shakeX = (Math.random() - 0.5) * 2 * amp;
+            shakeY = (Math.random() - 0.5) * 2 * amp;
+          }
+        } else if (flagsRef.current.centerBurst) {
+          const sinceCenter = attackElapsed - CENTER_MEET_MS;
+          if (sinceCenter >= 0 && sinceCenter < 220) {
+            const amp = (isParryTie ? 8 : 5) * (1 - sinceCenter / 220);
+            shakeX = (Math.random() - 0.5) * 2 * amp;
+            shakeY = (Math.random() - 0.5) * 2 * amp;
+          }
         }
       }
 
       // === DRAW FRAME ===
       ctx.save();
-      // PURE WHITE BACKGROUND
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, width, height);
-
       ctx.translate(shakeX, shakeY);
 
-      // SINGLE SOLID BLACK HORIZONTAL GROUND LINE across the lower third
+      // Single solid black horizontal ground line
       ctx.beginPath();
       ctx.moveTo(0, groundY);
       ctx.lineTo(width, groundY);
@@ -835,61 +960,66 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       ctx.strokeStyle = '#000000';
       ctx.stroke();
 
-      // Stick figure animation timing
       const windupT =
-        elapsed >= WINDUP_START_MS && elapsed < THROW_START_MS
-          ? easeOutCubic((elapsed - WINDUP_START_MS) / (THROW_START_MS - WINDUP_START_MS))
+        attackElapsed !== null && attackElapsed >= WINDUP_START_MS && attackElapsed < THROW_START_MS
+          ? easeOutCubic((attackElapsed - WINDUP_START_MS) / (THROW_START_MS - WINDUP_START_MS))
           : 0;
-      const throwT = elapsed >= THROW_START_MS ? Math.min(1, (elapsed - THROW_START_MS) / 420) : 0;
-      const p1IsHit = p2WinsClash && elapsed >= IMPACT_MS;
-      const p2IsHit = p1WinsClash && elapsed >= IMPACT_MS;
-      const hitProg = elapsed >= IMPACT_MS ? Math.min(1, (elapsed - IMPACT_MS) / 480) : 0;
+      const throwT =
+        attackElapsed !== null && attackElapsed >= THROW_START_MS
+          ? Math.min(1, (attackElapsed - THROW_START_MS) / 420)
+          : 0;
+      const p1IsHit = Boolean(p2WinsClash && attackElapsed !== null && attackElapsed >= IMPACT_MS);
+      const p2IsHit = Boolean(p1WinsClash && attackElapsed !== null && attackElapsed >= IMPACT_MS);
+      const hitProg =
+        attackElapsed !== null && attackElapsed >= IMPACT_MS
+          ? Math.min(1, (attackElapsed - IMPACT_MS) / 480)
+          : 0;
 
-      // DRAW BOTH BOLD BLACK STICK FIGURES + GAMERTAGS + HAND GEAR
       const p1Geom = drawStickFigure(ctx, {
         baseX: p1X,
         groundY,
         facing: 1,
-        name: p1Name,
-        hands: clash.p1Hands,
-        elapsed,
-        hasThrownSword: elapsed >= THROW_START_MS,
+        name: gs.players.p1.name,
+        stanceLabel: `${info1.code} ${info1.name} (${info1.formulaLabel})`,
+        hasHealOffhand: info1.handKind === 'heal' || p1Healed > 0,
+        globalTime: now,
+        attackElapsed,
+        hasThrownSword: attackElapsed !== null && attackElapsed >= THROW_START_MS,
         windupProgress: windupT,
         throwProgress: throwT,
         isHit: p1IsHit,
         hitProgress: hitProg,
         isHealing: p1Healed > 0,
+        isActiveTurnHighlight: gs.phase === 'clash_roll' && gs.clashRollSeat === 'p1',
       });
 
       const p2Geom = drawStickFigure(ctx, {
         baseX: p2X,
         groundY,
         facing: -1,
-        name: p2Name,
-        hands: clash.p2Hands,
-        elapsed,
-        hasThrownSword: elapsed >= THROW_START_MS,
+        name: gs.players.p2.name,
+        stanceLabel: `${info2.code} ${info2.name} (${info2.formulaLabel})`,
+        hasHealOffhand: info2.handKind === 'heal' || p2Healed > 0,
+        globalTime: now,
+        attackElapsed,
+        hasThrownSword: attackElapsed !== null && attackElapsed >= THROW_START_MS,
         windupProgress: windupT,
         throwProgress: throwT,
         isHit: p2IsHit,
         hitProgress: hitProg,
         isHealing: p2Healed > 0,
+        isActiveTurnHighlight: gs.phase === 'clash_roll' && gs.clashRollSeat === 'p2',
       });
 
-      // OVERHEAD DICE BOXES (rapid cycling for ~1.2s, then lock onto actual rolled numbers)
-      const diceLocked = elapsed >= DICE_LOCK_MS;
-      const cycleTick = Math.floor(elapsed / 60);
-      const p1DisplayRoll = diceLocked ? clash.p1Hands.diceValue : ((cycleTick * 7 + 2) % 12) + 1;
-      const p2DisplayRoll = diceLocked ? clash.p2Hands.diceValue : ((cycleTick * 5 + 9) % 12) + 1;
-
-      const p1Highlight = !diceLocked
+      // Overhead individual dice boxes (1, 2, or 3+ dice based on player's chosen skill)
+      const p1Highlight = !clash
         ? 'neutral'
         : isParryTie
         ? 'tie'
         : p1WinsClash
         ? 'win'
         : 'lose';
-      const p2Highlight = !diceLocked
+      const p2Highlight = !clash
         ? 'neutral'
         : isParryTie
         ? 'tie'
@@ -897,17 +1027,33 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         ? 'win'
         : 'lose';
 
-      drawOverheadDiceBox(ctx, p1Geom.headX, p1Geom.headY - 102, p1DisplayRoll, diceLocked, p1Highlight, elapsed);
-      drawOverheadDiceBox(ctx, p2Geom.headX, p2Geom.headY - 102, p2DisplayRoll, diceLocked, p2Highlight, elapsed);
+      drawMultiDiceTray(
+        ctx,
+        p1Geom.headX,
+        p1Geom.headY - 96,
+        info1.diceCount,
+        roll1,
+        activeSpinSeat === 'p1',
+        gs.phase === 'clash_roll' && gs.clashRollSeat === 'p1',
+        p1Highlight,
+        now,
+      );
 
-      // FLYING SWORDS, SLICE-THROUGH FLASH, & PARRY RECOIL DROP
-      if (elapsed >= THROW_START_MS) {
-        const drawFallingSword = (
-          startX: number,
-          startY: number,
-          dir: -1 | 1,
-          sinceCollisionMs: number,
-        ) => {
+      drawMultiDiceTray(
+        ctx,
+        p2Geom.headX,
+        p2Geom.headY - 96,
+        info2.diceCount,
+        roll2,
+        activeSpinSeat === 'p2',
+        gs.phase === 'clash_roll' && gs.clashRollSeat === 'p2',
+        p2Highlight,
+        now,
+      );
+
+      // Flying Swords & Impact Physics (Stage 2)
+      if (attackElapsed !== null && clash && attackElapsed >= THROW_START_MS) {
+        const drawFallingSword = (startX: number, startY: number, dir: -1 | 1, sinceCollisionMs: number) => {
           const sec = Math.max(0, sinceCollisionMs / 1000);
           const vx = dir * 155;
           const vy0 = -175;
@@ -945,8 +1091,8 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         };
 
         if (isParryTie) {
-          if (elapsed < CENTER_MEET_MS) {
-            const t = easeInOutQuad((elapsed - THROW_START_MS) / (CENTER_MEET_MS - THROW_START_MS));
+          if (attackElapsed < CENTER_MEET_MS) {
+            const t = easeInOutQuad((attackElapsed - THROW_START_MS) / (CENTER_MEET_MS - THROW_START_MS));
             const s1x = p1X + 54 + (centerX - 32 - (p1X + 54)) * t;
             const s2x = p2X - 54 + (centerX + 32 - (p2X - 54)) * t;
             drawSpeedStreaks(s1x, 1, 'rgba(245, 158, 11, 0.35)', 54);
@@ -954,7 +1100,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
             drawSwordShape(ctx, s1x, flightY, 0, 1.12, '#F59E0B');
             drawSwordShape(ctx, s2x, flightY, Math.PI, 1.12, '#F59E0B');
           } else {
-            const sinceMeet = elapsed - CENTER_MEET_MS;
+            const sinceMeet = attackElapsed - CENTER_MEET_MS;
             drawFallingSword(centerX - 24, flightY, -1, sinceMeet);
             drawFallingSword(centerX + 24, flightY, 1, sinceMeet);
           }
@@ -968,29 +1114,26 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
           const loseStartX = winnerIsP1 ? p2X - 54 : p1X + 54;
           const loseAngle = winnerIsP1 ? Math.PI : 0;
 
-          // Lower sword flies to center, then gets sliced & knocked spinning down to ground
-          if (elapsed < CENTER_MEET_MS) {
-            const t = easeInOutQuad((elapsed - THROW_START_MS) / (CENTER_MEET_MS - THROW_START_MS));
+          if (attackElapsed < CENTER_MEET_MS) {
+            const t = easeInOutQuad((attackElapsed - THROW_START_MS) / (CENTER_MEET_MS - THROW_START_MS));
             const lx = loseStartX + (centerX - loseStartX) * t;
             drawSpeedStreaks(lx, winnerIsP1 ? -1 : 1, 'rgba(100, 116, 139, 0.28)', 38);
             drawSwordShape(ctx, lx, flightY, loseAngle, 1.0);
           } else {
-            drawFallingSword(centerX, flightY, winDir, elapsed - CENTER_MEET_MS);
+            drawFallingSword(centerX, flightY, winDir, attackElapsed - CENTER_MEET_MS);
           }
 
-          // Higher sword slices straight through center and slams into the opponent
-          if (elapsed <= IMPACT_MS + 110) {
-            const t = Math.min(1, (elapsed - THROW_START_MS) / (IMPACT_MS - THROW_START_MS));
+          if (attackElapsed <= IMPACT_MS + 110) {
+            const t = Math.min(1, (attackElapsed - THROW_START_MS) / (IMPACT_MS - THROW_START_MS));
             const wx = winStartX + (winEndX - winStartX) * easeInOutQuad(t);
             drawSpeedStreaks(wx, winDir, 'rgba(217, 119, 6, 0.45)', 78);
             drawSwordShape(ctx, wx, flightY, winAngle, 1.24, '#D97706');
           } else {
-            drawFallingSword(winEndX, flightY, winnerIsP1 ? -1 : 1, elapsed - (IMPACT_MS + 110));
+            drawFallingSword(winEndX, flightY, winnerIsP1 ? -1 : 1, attackElapsed - (IMPACT_MS + 110));
           }
         }
 
-        // Dramatic slice-through flash star at center right on collision
-        const sinceCenter = elapsed - CENTER_MEET_MS;
+        const sinceCenter = attackElapsed - CENTER_MEET_MS;
         if (sinceCenter >= 0 && sinceCenter < 240) {
           const t = sinceCenter / 240;
           const alpha = 1 - t;
@@ -1017,54 +1160,55 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         }
       }
 
-      // SHOCKWAVE RINGS
-      for (let i = rings.length - 1; i >= 0; i--) {
-        const ring = rings[i];
-        const age = elapsed - ring.createdAt;
-        if (age > ring.duration) {
-          rings.splice(i, 1);
-          continue;
-        }
-        const t = easeOutCubic(age / ring.duration);
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, 1 - t);
-        ctx.strokeStyle = ring.color;
-        ctx.lineWidth = Math.max(1, ring.lineWidth * (1 - t));
-        ctx.beginPath();
-        ctx.arc(ring.x, ring.y, 12 + ring.maxRadius * t, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // IMPACT SLASH X
-      if (flags.impactBurst && !isParryTie && (p1WinsClash || p2WinsClash)) {
-        const sinceHit = elapsed - IMPACT_MS;
-        if (sinceHit >= 0 && sinceHit < 450) {
-          const t = sinceHit / 450;
-          const alpha = 1 - t;
-          const targetX = p1WinsClash ? p2X : p1X;
-
+      // Shockwave rings
+      if (attackElapsed !== null) {
+        for (let i = ringsRef.current.length - 1; i >= 0; i--) {
+          const ring = ringsRef.current[i];
+          const age = attackElapsed - ring.createdAt;
+          if (age > ring.duration) {
+            ringsRef.current.splice(i, 1);
+            continue;
+          }
+          const t = easeOutCubic(age / ring.duration);
           ctx.save();
-          ctx.strokeStyle = `rgba(220, 38, 38, ${alpha})`;
-          ctx.lineWidth = 8.5 * (1 - t * 0.45);
-          ctx.lineCap = 'round';
-          const r = 42 + t * 22;
+          ctx.globalAlpha = Math.max(0, 1 - t);
+          ctx.strokeStyle = ring.color;
+          ctx.lineWidth = Math.max(1, ring.lineWidth * (1 - t));
           ctx.beginPath();
-          ctx.moveTo(targetX - r, flightY - r * 0.85);
-          ctx.lineTo(targetX + r, flightY + r * 0.85);
-          ctx.moveTo(targetX + r * 0.72, flightY - r * 0.72);
-          ctx.lineTo(targetX - r * 0.72, flightY + r * 0.72);
+          ctx.arc(ring.x, ring.y, 12 + ring.maxRadius * t, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
         }
+
+        if (flagsRef.current.impactBurst && !isParryTie && (p1WinsClash || p2WinsClash)) {
+          const sinceHit = attackElapsed - IMPACT_MS;
+          if (sinceHit >= 0 && sinceHit < 450) {
+            const t = sinceHit / 450;
+            const alpha = 1 - t;
+            const targetX = p1WinsClash ? p2X : p1X;
+
+            ctx.save();
+            ctx.strokeStyle = `rgba(220, 38, 38, ${alpha})`;
+            ctx.lineWidth = 8.5 * (1 - t * 0.45);
+            ctx.lineCap = 'round';
+            const r = 42 + t * 22;
+            ctx.beginPath();
+            ctx.moveTo(targetX - r, flightY - r * 0.85);
+            ctx.lineTo(targetX + r, flightY + r * 0.85);
+            ctx.moveTo(targetX + r * 0.72, flightY - r * 0.72);
+            ctx.lineTo(targetX - r * 0.72, flightY + r * 0.72);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
       }
 
-      // UPDATE & RENDER SPARKS, HEALING PLUSES, & GROUND DUST
-      for (let i = sparks.length - 1; i >= 0; i--) {
-        const sp = sparks[i];
+      // Sparks, heal particles & ground dust
+      for (let i = sparksRef.current.length - 1; i >= 0; i--) {
+        const sp = sparksRef.current[i];
         sp.life += dt * 1000;
         if (sp.life >= sp.maxLife) {
-          sparks.splice(i, 1);
+          sparksRef.current.splice(i, 1);
           continue;
         }
         sp.x += sp.vx * dt;
@@ -1105,43 +1249,45 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         ctx.restore();
       }
 
-      // FLOATING DAMAGE / HEAL / CLASH PARRIED TEXT
-      for (let i = floatLabels.length - 1; i >= 0; i--) {
-        const fl = floatLabels[i];
-        const age = elapsed - fl.createdAt;
-        if (age > fl.duration) {
-          floatLabels.splice(i, 1);
-          continue;
-        }
-        const t = age / fl.duration;
-        const yOff = easeOutCubic(t) * 48;
-        const alpha = t > 0.72 ? (1 - t) / 0.28 : 1;
+      // Floating labels
+      if (attackElapsed !== null) {
+        for (let i = floatLabelsRef.current.length - 1; i >= 0; i--) {
+          const fl = floatLabelsRef.current[i];
+          const age = attackElapsed - fl.createdAt;
+          if (age > fl.duration) {
+            floatLabelsRef.current.splice(i, 1);
+            continue;
+          }
+          const t = age / fl.duration;
+          const yOff = easeOutCubic(t) * 48;
+          const alpha = t > 0.72 ? (1 - t) / 0.28 : 1;
 
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-        ctx.font = '900 34px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.lineWidth = 6;
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.strokeText(fl.text, fl.x, fl.y - yOff);
-        ctx.fillStyle = fl.color;
-        ctx.fillText(fl.text, fl.x, fl.y - yOff);
-
-        if (fl.subText) {
-          ctx.font = '800 14px system-ui, -apple-system, sans-serif';
-          ctx.lineWidth = 4;
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          ctx.font = '900 34px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.lineWidth = 6;
           ctx.strokeStyle = '#FFFFFF';
-          ctx.strokeText(fl.subText, fl.x, fl.y - yOff + 28);
-          ctx.fillStyle = '#334155';
-          ctx.fillText(fl.subText, fl.x, fl.y - yOff + 28);
+          ctx.strokeText(fl.text, fl.x, fl.y - yOff);
+          ctx.fillStyle = fl.color;
+          ctx.fillText(fl.text, fl.x, fl.y - yOff);
+
+          if (fl.subText) {
+            ctx.font = '800 14px system-ui, -apple-system, sans-serif';
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.strokeText(fl.subText, fl.x, fl.y - yOff + 28);
+            ctx.fillStyle = '#334155';
+            ctx.fillText(fl.subText, fl.x, fl.y - yOff + 28);
+          }
+          ctx.restore();
         }
-        ctx.restore();
       }
 
       ctx.restore();
 
-      if (elapsed >= TOTAL_DURATION_MS) {
+      if (attackElapsed !== null && attackElapsed >= TOTAL_ATTACK_MS) {
         triggerComplete();
         return;
       }
@@ -1156,7 +1302,21 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
     };
-  }, [clash, isKoBlow, p1Name, p2Name, soundEnabled]);
+  }, []);
+
+  // Determine who can roll in the current turn-wise step
+  const activeSeat = gameState.clashRollSeat;
+  const activeInfo = activeSeat === 'p1' ? p1Info : p2Info;
+  const activePlayerName = gameState.players[activeSeat].name;
+  const isAiWaitingP2 =
+    (gameState.mode === 'ai' || gameState.mode === 'demo') && activeSeat === 'p2';
+  const canLocalUserRoll =
+    gameState.phase === 'clash_roll' &&
+    !bothRolled &&
+    !isAiWaitingP2 &&
+    (gameState.mode === 'local' ||
+      ((gameState.mode === 'ai' || gameState.mode === 'demo') && activeSeat === 'p1') ||
+      (gameState.mode === 'online' && myOnlineSeat === activeSeat));
 
   return (
     <div
@@ -1169,13 +1329,94 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         data-testid="stick-figure-clash-canvas"
         className="block h-full w-full"
       />
-      <button
-        type="button"
-        onClick={triggerComplete}
-        className="fixed right-5 top-5 rounded-lg border border-slate-300 bg-white/90 px-3 py-1.5 text-xs font-bold text-slate-600 shadow-sm transition hover:border-slate-900 hover:text-slate-900 cursor-pointer"
+
+      {/* Top Centered Header + Turn-Wise Roll Status / Controls */}
+      <div
+        data-testid="stickman-roll-stage"
+        className="fixed inset-x-0 top-4 z-10 flex flex-col items-center gap-2.5 px-4 pointer-events-none"
       >
-        Skip →
-      </button>
+        <div className="rounded-xl border-2 border-slate-900 bg-white/95 px-4 py-2 shadow-sm text-center pointer-events-auto">
+          <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 font-bold">
+            Round {gameState.roundNumber} · Clash {gameState.turnNumber} · Stickman Arena
+          </div>
+          {countdownText ? (
+            <div className="font-display text-sm sm:text-base font-extrabold text-amber-700 flex items-center justify-center gap-1.5 mt-0.5">
+              <Sparkles className="w-4 h-4" aria-hidden="true" />
+              {countdownText}
+            </div>
+          ) : clashOutcome ? (
+            <div className="font-display text-sm sm:text-base font-extrabold text-rose-700 mt-0.5">
+              {clashOutcome.isSwordTie
+                ? 'Clash Draw / Parried!'
+                : `${clashOutcome.winnerSeat === 'p1' ? gameState.players.p1.name : gameState.players.p2.name} Wins the Clash!`}
+            </div>
+          ) : (
+            <div className="font-display text-sm sm:text-base font-extrabold text-slate-900 mt-0.5">
+              {activeSeat === 'p1' ? 'Turn 1/2: ' : 'Turn 2/2: '}
+              {activePlayerName} rolls {activeInfo.diceCount}D6 ({activeInfo.code} {activeInfo.name})
+            </div>
+          )}
+        </div>
+
+        {/* Live Roll Breakdown Strip so both players see each player's rolled numbers */}
+        <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-mono pointer-events-auto">
+          <div
+            data-testid="p1-rolled-dice"
+            className="rounded-lg border border-slate-300 bg-white/95 px-3 py-1.5 text-slate-800 shadow-xs"
+          >
+            <strong>{gameState.players.p1.name}:</strong>{' '}
+            {p1Roll ? p1Roll.breakdown : `Pending (${p1Info.diceCount}D6)`}
+          </div>
+          <div
+            data-testid="p2-rolled-dice"
+            className="rounded-lg border border-slate-300 bg-white/95 px-3 py-1.5 text-slate-800 shadow-xs"
+          >
+            <strong>{gameState.players.p2.name}:</strong>{' '}
+            {p2Roll ? p2Roll.breakdown : `Pending (${p2Info.diceCount}D6)`}
+          </div>
+        </div>
+
+        {/* Turn-Wise Roll Button OR Waiting Indicator */}
+        {gameState.phase === 'clash_roll' && !bothRolled && (
+          <div className="pointer-events-auto pt-1">
+            {canLocalUserRoll ? (
+              <button
+                type="button"
+                data-testid="clash-roll-btn"
+                disabled={spinningSeat !== null}
+                onClick={() => triggerSeatRoll(activeSeat)}
+                className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-amber-300 border-2 border-slate-950 px-6 py-3 text-sm sm:text-base font-extrabold text-slate-950 shadow-lg transition-transform active:scale-95 cursor-pointer"
+              >
+                <Dices className="w-5 h-5" aria-hidden="true" />
+                {spinningSeat === activeSeat
+                  ? `Rolling ${activeInfo.diceCount}D6...`
+                  : `Roll ${activePlayerName}'s ${activeInfo.diceCount}D6!`}
+              </button>
+            ) : (
+              <div
+                data-testid="clash-roll-wait"
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 text-white px-5 py-2.5 text-xs sm:text-sm font-bold shadow-md"
+              >
+                <ShieldAlert className="w-4 h-4 text-amber-400" aria-hidden="true" />
+                {isAiWaitingP2
+                  ? `${gameState.players.p2.name} is rolling ${p2Info.diceCount}D6...`
+                  : `Waiting for ${activePlayerName} to roll (${activeInfo.diceCount}D6)...`}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Skip button only once both players have rolled and attack sequence is playing */}
+      {bothRolled && (
+        <button
+          type="button"
+          onClick={triggerComplete}
+          className="fixed right-5 top-5 z-20 rounded-lg border border-slate-300 bg-white/90 px-3 py-1.5 text-xs font-bold text-slate-600 shadow-sm transition hover:border-slate-900 hover:text-slate-900 cursor-pointer"
+        >
+          Skip →
+        </button>
+      )}
     </div>
   );
 };
