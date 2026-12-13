@@ -1,0 +1,307 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net (Default Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isProfileActor() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true
+        || request.auth.token.firebase.sign_in_provider == 'anonymous'
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    match /profiles/{uid} {
+      function isValidProfile(data) {
+        return data.keys().hasAll([
+            'uid', 'displayName', 'titleTag', 'avatarId', 'accountType', 'isPublic',
+            'rating', 'matchesPlayed', 'matchesWon', 'matchesLost',
+            'kills', 'deaths', 'clashesPlayed', 'clashesWon', 'clashesParried',
+            'totalDamageDealt', 'totalDamageBlocked', 'totalHealed',
+            'biggestRoll', 'bestWinStreak', 'currentWinStreak',
+            'coinTossWins', 'coinTossTotal', 'favoriteSkill', 'unlockedBadges',
+            'createdAt', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'uid', 'displayName', 'titleTag', 'avatarId', 'accountType', 'isPublic',
+            'rating', 'matchesPlayed', 'matchesWon', 'matchesLost',
+            'kills', 'deaths', 'clashesPlayed', 'clashesWon', 'clashesParried',
+            'totalDamageDealt', 'totalDamageBlocked', 'totalHealed',
+            'biggestRoll', 'bestWinStreak', 'currentWinStreak',
+            'coinTossWins', 'coinTossTotal', 'favoriteSkill', 'unlockedBadges',
+            'createdAt', 'updatedAt'
+          ])
+          && isValidId(data.uid)
+          && data.uid == uid
+          && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+          && data.titleTag is string && data.titleTag.size() >= 1 && data.titleTag.size() <= 40
+          && data.avatarId in ['crown', 'sword', 'shield', 'flame', 'dice', 'phoenix', 'titan', 'wolf']
+          && data.accountType in ['google', 'guest']
+          && data.isPublic == true
+          && data.rating is int && data.rating >= 100 && data.rating <= 5000
+          && data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 100000
+          && data.matchesWon is int && data.matchesWon >= 0 && data.matchesWon <= 100000
+          && data.matchesLost is int && data.matchesLost >= 0 && data.matchesLost <= 100000
+          && data.kills is int && data.kills >= 0 && data.kills <= 500000
+          && data.deaths is int && data.deaths >= 0 && data.deaths <= 500000
+          && data.clashesPlayed is int && data.clashesPlayed >= 0 && data.clashesPlayed <= 1000000
+          && data.clashesWon is int && data.clashesWon >= 0 && data.clashesWon <= 1000000
+          && data.clashesParried is int && data.clashesParried >= 0 && data.clashesParried <= 1000000
+          && data.totalDamageDealt is int && data.totalDamageDealt >= 0 && data.totalDamageDealt <= 10000000
+          && data.totalDamageBlocked is int && data.totalDamageBlocked >= 0 && data.totalDamageBlocked <= 10000000
+          && data.totalHealed is int && data.totalHealed >= 0 && data.totalHealed <= 10000000
+          && data.biggestRoll is int && data.biggestRoll >= 0 && data.biggestRoll <= 500
+          && data.bestWinStreak is int && data.bestWinStreak >= 0 && data.bestWinStreak <= 500
+          && data.currentWinStreak is int && data.currentWinStreak >= 0 && data.currentWinStreak <= 500
+          && data.coinTossWins is int && data.coinTossWins >= 0 && data.coinTossWins <= 100000
+          && data.coinTossTotal is int && data.coinTossTotal >= 0 && data.coinTossTotal <= 100000
+          && data.favoriteSkill is string && data.favoriteSkill.size() >= 1 && data.favoriteSkill.size() <= 10
+          && data.unlockedBadges is list && data.unlockedBadges.size() <= 20
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp;
+      }
+
+      allow get: if isSignedIn() && isValidId(uid);
+
+      allow list: if isSignedIn() && resource.data.isPublic == true;
+
+      allow create: if isProfileActor()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidProfile(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isProfileActor()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidProfile(request.resource.data)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName', 'titleTag', 'avatarId', 'accountType', 'isPublic',
+          'rating', 'matchesPlayed', 'matchesWon', 'matchesLost',
+          'kills', 'deaths', 'clashesPlayed', 'clashesWon', 'clashesParried',
+          'totalDamageDealt', 'totalDamageBlocked', 'totalHealed',
+          'biggestRoll', 'bestWinStreak', 'currentWinStreak',
+          'coinTossWins', 'coinTossTotal', 'favoriteSkill', 'unlockedBadges',
+          'updatedAt'
+        ]);
+
+      match /matches/{matchId} {
+        function isValidMatchEntry(data) {
+          return data.keys().hasAll([
+              'matchId', 'ownerUid', 'mode', 'opponentName', 'won',
+              'kills', 'deaths', 'damageDealt', 'damageBlocked',
+              'biggestRoll', 'ratingAfter', 'ratingDelta', 'createdAt'
+            ])
+            && data.keys().hasOnly([
+              'matchId', 'ownerUid', 'mode', 'opponentName', 'won',
+              'kills', 'deaths', 'damageDealt', 'damageBlocked',
+              'biggestRoll', 'ratingAfter', 'ratingDelta', 'createdAt'
+            ])
+            && isValidId(data.matchId)
+            && data.matchId == matchId
+            && data.matchId.size() <= 64
+            && isValidId(data.ownerUid)
+            && data.ownerUid == uid
+            && data.mode in ['ai', 'local', 'demo', 'online']
+            && data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 40
+            && data.won is bool
+            && data.kills is int && data.kills >= 0 && data.kills <= 50
+            && data.deaths is int && data.deaths >= 0 && data.deaths <= 50
+            && data.damageDealt is int && data.damageDealt >= 0 && data.damageDealt <= 5000
+            && data.damageBlocked is int && data.damageBlocked >= 0 && data.damageBlocked <= 5000
+            && data.biggestRoll is int && data.biggestRoll >= 0 && data.biggestRoll <= 500
+            && data.ratingAfter is int && data.ratingAfter >= 100 && data.ratingAfter <= 5000
+            && data.ratingDelta is int && data.ratingDelta >= -200 && data.ratingDelta <= 200
+            && data.createdAt is timestamp;
+        }
+
+        allow get: if isSignedIn()
+          && isValidId(uid)
+          && isValidId(matchId)
+          && request.auth.uid == uid
+          && get(/databases/$(database)/documents/profiles/$(uid)).data.uid == request.auth.uid;
+
+        allow list: if isSignedIn()
+          && request.auth.uid == uid
+          && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isProfileActor()
+          && isValidId(uid)
+          && isValidId(matchId)
+          && request.auth.uid == uid
+          && exists(/databases/$(database)/documents/profiles/$(uid))
+          && get(/databases/$(database)/documents/profiles/$(uid)).data.uid == request.auth.uid
+          && isValidMatchEntry(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+      }
+    }
+
+    match /rooms/{roomId} {
+      function isValidPlayerState(ps) {
+        return ps is map
+          && ps.keys().hasAll(['hp', 'maxHp', 'credits', 'shield', 'poison', 'wins', 'streak', 'attacks', 'activeSkills'])
+          && ps.keys().hasOnly(['hp', 'maxHp', 'credits', 'shield', 'poison', 'wins', 'streak', 'attacks', 'activeSkills'])
+          && ps.hp is int && ps.hp >= 0 && ps.hp <= 250
+          && ps.maxHp is int && ps.maxHp >= 20 && ps.maxHp <= 250
+          && ps.credits is int && ps.credits >= 0 && ps.credits <= 200
+          && ps.shield is int && ps.shield >= 0 && ps.shield <= 100
+          && ps.poison is int && ps.poison >= 0 && ps.poison <= 50
+          && ps.wins is int && ps.wins >= 0 && ps.wins <= 15
+          && ps.streak is int && ps.streak >= 0 && ps.streak <= 99
+          && ps.attacks is list && ps.attacks.size() <= 25
+          && ps.activeSkills is list && ps.activeSkills.size() >= 1 && ps.activeSkills.size() <= 3;
+      }
+
+      function isValidRoom(data) {
+        return data.keys().hasAll([
+            'code', 'hostUid', 'hostName', 'guestUid', 'guestName',
+            'status', 'winnerSeat', 'turnSeat', 'phase', 'coinToss', 'roundModifier', 'roundNumber', 'turnNumber',
+            'config', 'p1State', 'p2State', 'shopCompleted', 'shopSpins', 'shopOffers',
+            'selectedAttacks', 'selectedHands', 'readyForClash', 'lastActionSummary', 'lastClash',
+            'createdAt', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'code', 'hostUid', 'hostName', 'guestUid', 'guestName',
+            'status', 'winnerSeat', 'turnSeat', 'phase', 'coinToss', 'roundModifier', 'roundNumber', 'turnNumber',
+            'config', 'p1State', 'p2State', 'shopCompleted', 'shopSpins', 'shopOffers',
+            'selectedAttacks', 'selectedHands', 'readyForClash', 'lastActionSummary', 'lastClash',
+            'createdAt', 'updatedAt'
+          ])
+          && isValidRoomCode(data.code)
+          && data.code == roomId
+          && data.hostUid is string && data.hostUid.size() <= 128 && data.hostUid.matches('^[a-zA-Z0-9_\\-]+$')
+          && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 40
+          && data.guestUid is string && data.guestUid.size() <= 128
+          && (data.guestUid == '' || data.guestUid.matches('^[a-zA-Z0-9_\\-]+$'))
+          && data.guestName is string && data.guestName.size() <= 40
+          && data.status in ['waiting', 'playing', 'finished']
+          && data.winnerSeat in ['none', 'p1', 'p2']
+          && data.turnSeat in ['p1', 'p2']
+          && data.phase in ['coin_toss', 'shop_roll', 'shop_buy', 'attack_select', 'clash_result', 'round_over', 'match_over']
+          && data.coinToss is map
+          && data.coinToss.keys().hasOnly(['callerSeat', 'call', 'result', 'winnerSeat', 'reward'])
+          && data.roundModifier in ['standard', 'power_surge', 'fortified', 'vampiric', 'golden_clash', 'overcharge']
+          && data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 99
+          && data.turnNumber is int && data.turnNumber >= 1 && data.turnNumber <= 999
+          && data.config is map
+          && data.config.keys().hasOnly(['maxHealth', 'startingCredits', 'creditsPerTurn', 'targetWins', 'enabledCodes'])
+          && isValidPlayerState(data.p1State)
+          && isValidPlayerState(data.p2State)
+          && data.shopCompleted is map && data.shopCompleted.keys().hasOnly(['p1', 'p2'])
+          && data.shopSpins is list && data.shopSpins.size() <= 6
+          && data.shopOffers is list && data.shopOffers.size() <= 3
+          && data.selectedAttacks is map && data.selectedAttacks.keys().hasOnly(['p1', 'p2'])
+          && data.selectedHands is map && data.selectedHands.keys().hasOnly(['p1', 'p2'])
+          && data.readyForClash is map && data.readyForClash.keys().hasOnly(['p1', 'p2'])
+          && data.lastActionSummary is string && data.lastActionSummary.size() <= 300
+          && data.lastClash is map && data.lastClash.size() <= 40
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp;
+      }
+
+      function isParticipant() {
+        return request.auth.uid == resource.data.hostUid || request.auth.uid == resource.data.guestUid;
+      }
+
+      function canUpdateRoom() {
+        let inc = request.resource.data;
+        let cur = resource.data;
+        let immutableOk = inc.hostUid == cur.hostUid
+          && inc.code == cur.code
+          && inc.createdAt == cur.createdAt
+          && inc.updatedAt == request.time;
+
+        let isJoin = cur.status == 'waiting'
+          && cur.guestUid == ''
+          && request.auth.uid != cur.hostUid
+          && inc.guestUid == request.auth.uid
+          && inc.guestName.size() >= 1
+          && inc.status == 'playing'
+          && inc.diff(cur).affectedKeys().hasOnly(['guestUid', 'guestName', 'status', 'updatedAt']);
+
+        let isTurnActor = (cur.phase in ['coin_toss', 'attack_select', 'clash_result', 'round_over'] && isParticipant())
+          || (cur.turnSeat == 'p1' && request.auth.uid == cur.hostUid)
+          || (cur.turnSeat == 'p2' && request.auth.uid == cur.guestUid);
+
+        let isProgress = cur.status == 'playing'
+          && isTurnActor
+          && inc.guestUid == cur.guestUid
+          && inc.diff(cur).affectedKeys().hasOnly([
+            'status', 'winnerSeat', 'turnSeat', 'phase', 'coinToss', 'roundModifier', 'roundNumber', 'turnNumber',
+            'p1State', 'p2State', 'shopCompleted', 'shopSpins', 'shopOffers',
+            'selectedAttacks', 'selectedHands', 'readyForClash', 'lastActionSummary', 'lastClash', 'updatedAt'
+          ]);
+
+        let isForfeit = cur.status == 'playing'
+          && isParticipant()
+          && inc.guestUid == cur.guestUid
+          && inc.status == 'finished'
+          && inc.phase == 'match_over'
+          && inc.winnerSeat in ['p1', 'p2']
+          && inc.diff(cur).affectedKeys().hasOnly([
+            'status', 'winnerSeat', 'phase', 'lastActionSummary', 'updatedAt'
+          ]);
+
+        return immutableOk && (isJoin || isProgress || isForfeit);
+      }
+
+      allow get: if isSignedIn()
+        && isValidRoomCode(roomId)
+        && (
+          resource.data.hostUid == request.auth.uid
+          || resource.data.guestUid == request.auth.uid
+          || (resource.data.status == 'waiting' && resource.data.guestUid == '')
+        );
+
+      allow list: if isSignedIn()
+        && (
+          resource.data.hostUid == request.auth.uid
+          || resource.data.guestUid == request.auth.uid
+        );
+
+      allow create: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && isValidRoom(request.resource.data)
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.guestUid == ''
+        && request.resource.data.guestName == ''
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.winnerSeat == 'none'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && isValidRoom(request.resource.data)
+        && resource.data.status != 'finished'
+        && canUpdateRoom();
+
+      allow delete: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && resource.data.hostUid == request.auth.uid
+        && resource.data.status == 'waiting';
+    }
+  }
+}

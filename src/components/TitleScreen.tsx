@@ -1,0 +1,310 @@
+import React, { useState } from 'react';
+import {
+  BookOpen,
+  Bot,
+  Crown,
+  GraduationCap,
+  LogIn,
+  SlidersHorizontal,
+  UserCheck,
+  Users,
+  Wifi,
+} from 'lucide-react';
+import { formatKdRatio, getArenaRankFromRating, PlayerProfile } from '../game/profileStats';
+import { AiDifficulty } from '../game/types';
+import { AvatarEmblem } from './AvatarEmblem';
+
+interface TitleScreenProps {
+  aiDifficulty: AiDifficulty;
+  profile: PlayerProfile | null;
+  authBusy: boolean;
+  onChangeAiDifficulty: (diff: AiDifficulty) => void;
+  onGuestLogin: () => Promise<void>;
+  onGoogleLogin: () => Promise<void>;
+  onOpenProfile: (tab?: 'overview' | 'leaderboard') => void;
+  onStartAi: () => void;
+  onStartLocal: () => void;
+  onStartDemo: () => void;
+  onOpenOnline: () => void;
+  onOpenCustom: () => void;
+  onOpenGuide: () => void;
+}
+
+const TITLE_BG_SRC = '/src/assets/images/title_arena_bg_1797080699393.jpg';
+
+export const TitleScreen: React.FC<TitleScreenProps> = ({
+  aiDifficulty,
+  profile,
+  authBusy,
+  onChangeAiDifficulty,
+  onGuestLogin,
+  onGoogleLogin,
+  onOpenProfile,
+  onStartAi,
+  onStartLocal,
+  onStartDemo,
+  onOpenOnline,
+  onOpenCustom,
+  onOpenGuide,
+}) => {
+  const [imgError, setImgError] = useState(false);
+
+  const rank = profile ? getArenaRankFromRating(profile.rating) : null;
+  const kdText = profile ? formatKdRatio(profile.kills, profile.deaths) : '0.00';
+
+  return (
+    <div className="relative min-h-screen w-full overflow-hidden bg-[#0A1513] flex flex-col justify-between">
+      {/* Full-bleed illustrated tabletop key art */}
+      <div className="absolute inset-0 pointer-events-none">
+        {!imgError ? (
+          <img
+            src={TITLE_BG_SRC}
+            alt="Luxury emerald tabletop dice arena with brass triangular die and carved ivory cube die"
+            referrerPolicy="no-referrer"
+            onError={() => setImgError(true)}
+            className="h-full w-full object-cover object-center"
+          />
+        ) : (
+          <div className="h-full w-full felt-surface" />
+        )}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(90deg, rgba(9,20,18,0.96) 0%, rgba(9,20,18,0.88) 44%, rgba(9,20,18,0.34) 76%, rgba(9,20,18,0.22) 100%)',
+          }}
+        />
+      </div>
+
+      {/* Main Left-Third Composition over Calm Negative Space */}
+      <main className="relative z-10 flex-1 flex items-center px-6 sm:px-12 lg:px-20 py-8 max-w-7xl w-full mx-auto">
+        <div className="w-full max-w-lg space-y-6">
+          {/* Bespoke inline SVG crest + Title Lockup */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-3.5">
+              <svg
+                width="46"
+                height="46"
+                viewBox="0 0 64 64"
+                aria-hidden="true"
+                className="shrink-0"
+              >
+                <polygon
+                  points="32,6 58,52 6,52"
+                  fill="#D99432"
+                  stroke="#0A1513"
+                  strokeWidth="2.5"
+                  strokeLinejoin="round"
+                />
+                <polygon
+                  points="32,16 49,47 15,47"
+                  fill="#102521"
+                  stroke="#F5D08A"
+                  strokeWidth="1.4"
+                />
+                <circle cx="32" cy="36" r="4.5" fill="#F5D08A" />
+              </svg>
+              <div>
+                <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-[#F6F1E5] leading-[1.06] [text-wrap:balance]">
+                  Apex Dice
+                </h1>
+                <p className="font-mono text-sm text-amber-400/95 tracking-wide mt-0.5">
+                  Tri-Shop Arena · Actions 1.1 to 4.5
+                </p>
+              </div>
+            </div>
+
+            <p className="text-sm sm:text-[15px] leading-relaxed text-[#C9D3CE] max-w-md">
+              Roll the triangular shop die six times to unlock three decimal attacks, spend credits
+              to upgrade formulas up to 5D6, and duel with fair D6 dice against AI, locally, or
+              online by room code.
+            </p>
+          </div>
+
+          {/* Duelist Identity / Guest Login / K/D Career Strip */}
+          <section
+            aria-label="Duelist Account and K/D Career"
+            className="rounded-xl bg-[#0F1F1C]/95 border border-[#F1ECE1]/14 p-3.5"
+          >
+            {profile && rank ? (
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <AvatarEmblem
+                    avatarId={profile.avatarId}
+                    size="sm"
+                    variant="dark"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-display font-bold text-sm text-[#F6F1E5] truncate">
+                        {profile.displayName}
+                      </span>
+                      <span className="text-[11px] font-mono text-[#8AA198] shrink-0">
+                        {profile.accountType === 'guest' ? 'Guest' : 'Google'}
+                      </span>
+                    </div>
+                    <div className="font-mono text-xs text-[#C9D3CE] tabular-nums truncate">
+                      <span className="text-amber-300">{rank.name}</span> · {profile.rating} MMR ·{' '}
+                      <span className="text-emerald-300 font-bold">{kdText} K/D</span> (
+                      {profile.kills}/{profile.deaths})
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="title-open-profile-btn"
+                  onClick={() => onOpenProfile('overview')}
+                  className="shrink-0 px-3 py-1.5 rounded-lg bg-[#1A3530] hover:bg-[#234740] border border-[#F1ECE1]/15 text-xs font-semibold text-[#F6F1E5] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Profile &amp; Stats
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="text-xs text-[#C9D3CE]">
+                  Track your <strong className="text-[#F6F1E5]">K/D, MMR &amp; Badges</strong>:
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    data-testid="title-guest-login-btn"
+                    onClick={() => void onGuestLogin()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#13110C] font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    Play as Guest
+                  </button>
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    data-testid="title-google-login-btn"
+                    onClick={() => void onGoogleLogin()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A3530] hover:bg-[#234740] border border-[#F1ECE1]/15 text-xs font-semibold text-[#F6F1E5] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    Google Sign-In
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Primary Play CTAs */}
+          <div className="space-y-2.5">
+            <div className="flex flex-col sm:flex-row gap-3">
+              <button
+                type="button"
+                data-start="true"
+                onClick={onStartAi}
+                className="flex-1 inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#13110C] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap shadow-lg shadow-black/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+              >
+                <Bot className="w-4 h-4 shrink-0" aria-hidden="true" />
+                Play vs Robot AI
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenOnline}
+                className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-lg bg-[#162D28] hover:bg-[#1E3B35] text-[#F1ECE1] border border-[#F1ECE1]/15 font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+              >
+                <Wifi className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                Online Room
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3">
+              <button
+                type="button"
+                onClick={onStartDemo}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#132522] hover:bg-[#1B3430] text-[#E6DFD1] border border-amber-500/30 font-medium text-sm transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+              >
+                <GraduationCap className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+                Guided Demo Tutor
+              </button>
+
+              <button
+                type="button"
+                onClick={onStartLocal}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#132522] hover:bg-[#1B3430] text-[#E6DFD1] border border-[#F1ECE1]/12 font-medium text-sm transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+              >
+                <Users className="w-4 h-4 text-[#C9D3CE] shrink-0" aria-hidden="true" />
+                Local 2 Players
+              </button>
+            </div>
+          </div>
+
+          {/* AI Difficulty Selector */}
+          <div className="space-y-1.5 pt-0.5">
+            <div className="flex items-center justify-between text-xs text-[#9BB0A8]">
+              <span>Robot AI Level</span>
+              <span className="font-mono text-[#D8D0C0]">
+                {aiDifficulty === 'apprentice'
+                  ? 'Beginner'
+                  : aiDifficulty === 'tactician'
+                  ? 'Balanced'
+                  : 'Optimal'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[#0F1F1C] border border-[#F1ECE1]/10">
+              {(['apprentice', 'tactician', 'grandmaster'] as AiDifficulty[]).map((diff) => (
+                <button
+                  key={diff}
+                  type="button"
+                  onClick={() => onChangeAiDifficulty(diff)}
+                  className={`py-2 px-3 rounded-md text-xs font-medium capitalize transition-colors cursor-pointer whitespace-nowrap ${
+                    aiDifficulty === diff
+                      ? 'bg-[#203D37] text-[#F8F3E8]'
+                      : 'text-[#9BB0A8] hover:text-[#F1ECE1]'
+                  }`}
+                >
+                  {diff}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Clean Unboxed Utility Links (Custom Match, Codex & Leaderboard) */}
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 border-t border-[#F1ECE1]/10 text-sm">
+            <button
+              type="button"
+              onClick={onOpenCustom}
+              className="inline-flex items-center gap-1.5 text-[#E6DFD1] hover:text-amber-400 transition-colors cursor-pointer font-medium whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-4 h-4 text-amber-400/90" aria-hidden="true" />
+              Custom Match
+            </button>
+            <span className="text-[#4F6860]" aria-hidden="true">
+              ·
+            </span>
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              className="inline-flex items-center gap-1.5 text-[#E6DFD1] hover:text-amber-400 transition-colors cursor-pointer font-medium whitespace-nowrap"
+            >
+              <BookOpen className="w-4 h-4 text-emerald-400/90" aria-hidden="true" />
+              Codex (1.1–4.5)
+            </button>
+            <span className="text-[#4F6860]" aria-hidden="true">
+              ·
+            </span>
+            <button
+              type="button"
+              data-testid="title-leaderboard-btn"
+              onClick={() => onOpenProfile('leaderboard')}
+              className="inline-flex items-center gap-1.5 text-[#E6DFD1] hover:text-amber-400 transition-colors cursor-pointer font-medium whitespace-nowrap"
+            >
+              <Crown className="w-4 h-4 text-amber-400/90" aria-hidden="true" />
+              Leaderboard
+            </button>
+          </div>
+        </div>
+      </main>
+
+      {/* Single flat borderless keyboard hint in bottom safe margin */}
+      <footer className="relative z-10 px-6 sm:px-12 lg:px-20 pb-5 text-xs text-[#8AA198] max-w-7xl w-full mx-auto">
+        Enter Start vs AI · G Rulebook &amp; Codex · M Sound
+      </footer>
+    </div>
+  );
+};

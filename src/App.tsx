@@ -1,0 +1,1384 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import {
+  Award,
+  BookOpen,
+  CheckCircle2,
+  GraduationCap,
+  History,
+  Home,
+  Pause,
+  Play,
+  RotateCcw,
+  ShieldAlert,
+  SlidersHorizontal,
+  Sparkles,
+  Trophy,
+  UserCheck,
+  Volume2,
+  VolumeX,
+  Wifi,
+  X,
+} from 'lucide-react';
+import { auth } from './firebase';
+import { DEFAULT_MATCH_CONFIG, getRoundModifier } from './game/catalog';
+import {
+  AppliedMatchResult,
+  AvatarId,
+  formatKdRatio,
+  MatchHistoryEntry,
+  PlayerProfile,
+} from './game/profileStats';
+import {
+  fetchArenaLeaderboard,
+  fetchRecentMatches,
+  getOrCreateLocalGuestProfile,
+  isLocalGuestSessionActive,
+  loadOrCreateCloudProfile,
+  recordMatchOutcomeToProfile,
+  signInAsGuest,
+  signInWithGoogleAccount,
+  signOutAccount,
+  updateProfileIdentity,
+  upgradeGuestToGoogle,
+} from './services/profileService';
+import {
+  claimTossReward,
+  continueToNextClash,
+  createInitialMatch,
+  finishPlayerShop,
+  lockPlayerReady,
+  performShopRoll,
+  performSingleShopSpin,
+  purchaseOrUpgradeOffer,
+  rerollShopOffers,
+  resolveCoinToss,
+  selectPlayerAttack,
+  shuffleActiveSkills,
+  startNextRound,
+  toggleActiveSkill,
+  upgradeOwnedAttack,
+} from './game/engine';
+import { chooseAiAttack, getCoachAdvice, runAiShopTurn } from './game/ai';
+import {
+  AiDifficulty,
+  CoinSide,
+  GameState,
+  MatchConfig,
+  ScreenMode,
+  SeatId,
+  TossReward,
+} from './game/types';
+import {
+  cancelWaitingRoom,
+  forfeitOnlineRoom,
+  normalizeRoomCode,
+  OnlineRoomData,
+  pushRoomGameState,
+  roomToGameState,
+  subscribeToRoom,
+} from './services/roomService';
+import { soundFx } from './utils/sound';
+import { TitleScreen } from './components/TitleScreen';
+import { CoinToss3D } from './components/CoinToss3D';
+import { ShopScreen } from './components/ShopScreen';
+import { QuadrantBoard } from './components/PlayerQuadrant';
+import { BattleBar } from './components/ShopAndDiceDock';
+import { StickFigureClashCanvas } from './components/StickFigureClashCanvas';
+import { GuidebookModal } from './components/GuidebookModal';
+import { CustomMatchModal } from './components/CustomMatchModal';
+import { OnlineRoomModal, WaitingLobbyBanner } from './components/OnlineRoomModal';
+import { ProfileModal } from './components/ProfileModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
+
+function ApexDiceApp() {
+  const [screen, setScreen] = useState<ScreenMode>('title');
+  const [matchConfig, setMatchConfig] = useState<MatchConfig>(DEFAULT_MATCH_CONFIG);
+  const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>('tactician');
+  const [gameState, setGameState] = useState<GameState>(() =>
+    createInitialMatch(DEFAULT_MATCH_CONFIG, 'ai'),
+  );
+
+  // Modals & UI flags
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [onlineOpen, setOnlineOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileTab, setProfileTab] = useState<'overview' | 'leaderboard'>('overview');
+  const [logOpen, setLogOpen] = useState(false);
+  const [initialRoomCode, setInitialRoomCode] = useState('');
+  const [muted, setMuted] = useState(false);
+
+  // Micro-animation & Stick-Figure Clash Arena transition states
+  const [isRollingShop, setIsRollingShop] = useState(false);
+  const [arenaFadingOut, setArenaFadingOut] = useState(false);
+  const [pendingClashState, setPendingClashState] = useState<GameState | null>(null);
+  const [hitSeat, setHitSeat] = useState<SeatId | null>(null);
+
+  // Firebase Auth, Guest Session, Career Profile, K/D & Leaderboard
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [anonymousAuthNotice, setAnonymousAuthNotice] = useState(false);
+  const [profile, setProfile] = useState<PlayerProfile | null>(null);
+  const [recentMatches, setRecentMatches] = useState<MatchHistoryEntry[]>([]);
+  const [leaderboard, setLeaderboard] = useState<PlayerProfile[]>([]);
+  const [lastMatchRecap, setLastMatchRecap] = useState<AppliedMatchResult | null>(null);
+
+  // Real-Time Online Room state
+  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
+  const [myOnlineSeat, setMyOnlineSeat] = useState<SeatId | null>(null);
+  const [roomStatus, setRoomStatus] = useState<OnlineRoomData['status'] | null>(null);
+  const [onlineNotice, setOnlineNotice] = useState('');
+
+  const animTimerRef = useRef<number | null>(null);
+  const lastAnimatedClashKeyRef = useRef<string>('');
+  const matchSessionIdRef = useRef<string>(`m_${Date.now().toString(36)}`);
+  const recordedMatchIdRef = useRef<string>('');
+
+  useEffect(() => {
+    document.body.dataset.state = screen;
+  }, [screen]);
+
+  const hydrateCareerData = useCallback(async (nextUser: User | null, loadedProfile: PlayerProfile | null) => {
+    if (loadedProfile) {
+      const [hist, board] = await Promise.all([
+        fetchRecentMatches(loadedProfile, nextUser),
+        fetchArenaLeaderboard(nextUser, loadedProfile),
+      ]);
+      setRecentMatches(hist);
+      setLeaderboard(board);
+    } else {
+      setRecentMatches([]);
+      const board = await fetchArenaLeaderboard(null, null);
+      setLeaderboard(board);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthLoading(false);
+
+      if (nextUser) {
+        setAnonymousAuthNotice(false);
+        void loadOrCreateCloudProfile(nextUser)
+          .then((p) => {
+            setProfile(p);
+            return hydrateCareerData(nextUser, p);
+          })
+          .catch(() => {
+            void hydrateCareerData(null, null);
+          });
+      } else if (isLocalGuestSessionActive()) {
+        const localGuest = getOrCreateLocalGuestProfile();
+        setAnonymousAuthNotice(true);
+        setProfile(localGuest);
+        void hydrateCareerData(null, localGuest);
+      } else {
+        setProfile(null);
+        void hydrateCareerData(null, null);
+      }
+    });
+    return unsub;
+  }, [hydrateCareerData]);
+
+  const handleGuestLogin = useCallback(async () => {
+    setAuthBusy(true);
+    try {
+      const res = await signInAsGuest();
+      setAnonymousAuthNotice(res.anonymousAuthDisabled);
+      setProfile(res.profile);
+      await hydrateCareerData(auth.currentUser, res.profile);
+    } catch (err) {
+      setOnlineNotice(err instanceof Error ? err.message : 'Unable to start Guest session.');
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [hydrateCareerData]);
+
+  const handleGoogleLogin = useCallback(async () => {
+    setAuthBusy(true);
+    try {
+      const loaded = await signInWithGoogleAccount(profile);
+      setAnonymousAuthNotice(false);
+      setProfile(loaded);
+      await hydrateCareerData(auth.currentUser, loaded);
+    } catch (err) {
+      setOnlineNotice(err instanceof Error ? err.message : 'Google sign-in was canceled.');
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [hydrateCareerData, profile]);
+
+  const handleUpgradeGuestToGoogle = useCallback(async () => {
+    setAuthBusy(true);
+    try {
+      const upgraded = await upgradeGuestToGoogle(profile);
+      setAnonymousAuthNotice(false);
+      setProfile(upgraded);
+      await hydrateCareerData(auth.currentUser, upgraded);
+    } catch (err) {
+      setOnlineNotice(err instanceof Error ? err.message : 'Unable to link Google account.');
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [hydrateCareerData, profile]);
+
+  const handleSignOut = useCallback(async () => {
+    setAuthBusy(true);
+    try {
+      await signOutAccount();
+      setAnonymousAuthNotice(false);
+      setProfile(null);
+      await hydrateCareerData(null, null);
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [hydrateCareerData]);
+
+  const handleSaveIdentity = useCallback(
+    async (updates: { displayName: string; titleTag: string; avatarId: AvatarId }) => {
+      if (!profile) return;
+      const updated = await updateProfileIdentity(profile, user, updates);
+      setProfile(updated);
+      const board = await fetchArenaLeaderboard(user, updated);
+      setLeaderboard(board);
+    },
+    [profile, user],
+  );
+
+  const handleRefreshLeaderboard = useCallback(async () => {
+    const board = await fetchArenaLeaderboard(user, profile);
+    setLeaderboard(board);
+  }, [profile, user]);
+
+  // Support ?autostart=1 and ?room=CODE
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get('room');
+    if (roomParam) {
+      setInitialRoomCode(normalizeRoomCode(roomParam));
+      setOnlineOpen(true);
+      return;
+    }
+    if (params.get('autostart') === '1') {
+      const fresh = createInitialMatch(DEFAULT_MATCH_CONFIG, 'ai', 'Player 1', 'Robot AI', 'tactician');
+      setGameState(fresh);
+      setScreen('playing');
+    }
+  }, []);
+
+  const clearTimers = useCallback(() => {
+    if (animTimerRef.current !== null) {
+      window.clearTimeout(animTimerRef.current);
+      animTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearTimers(), [clearTimers]);
+
+  // Real-time Firestore Room subscription
+  useEffect(() => {
+    if (!activeRoomCode || !user) return;
+    const unsub = subscribeToRoom(
+      activeRoomCode,
+      (roomData) => {
+        setRoomStatus(roomData.status);
+        setGameState((prev) => {
+          const next = roomToGameState(roomData, prev);
+          const clashKey = `${next.roundNumber}-${next.turnNumber}`;
+          if (
+            next.lastClash &&
+            (next.phase === 'clash_result' || next.phase === 'round_over' || next.phase === 'match_over') &&
+            lastAnimatedClashKeyRef.current !== clashKey
+          ) {
+            lastAnimatedClashKeyRef.current = clashKey;
+            setPendingClashState(next);
+          }
+          return next;
+        });
+        if (roomData.status === 'finished' || roomData.phase === 'match_over') {
+          // If no clash canvas is playing, go straight to gameover
+          setPendingClashState((cur) => {
+            if (!cur) setScreen('gameover');
+            return cur;
+          });
+        }
+      },
+      () => {
+        setOnlineNotice('The online room was closed by the host.');
+        setActiveRoomCode(null);
+        setMyOnlineSeat(null);
+        setRoomStatus(null);
+        setScreen('title');
+      },
+      (err) => {
+        setOnlineNotice(err.message);
+      },
+    );
+    return unsub;
+  }, [activeRoomCode, user]);
+
+  const commitState = useCallback(
+    (next: GameState) => {
+      setGameState(next);
+      if (next.phase === 'match_over') {
+        soundFx.playVictory();
+        setScreen('gameover');
+      }
+      if (next.mode === 'online' && activeRoomCode) {
+        void pushRoomGameState(activeRoomCode, next).catch((err) => {
+          setOnlineNotice(err instanceof Error ? err.message : 'Failed to sync turn.');
+        });
+      }
+    },
+    [activeRoomCode],
+  );
+
+  const triggerHitFeedback = useCallback((defender: SeatId, heavy: boolean) => {
+    soundFx.playHit(heavy);
+    setHitSeat(defender);
+    window.setTimeout(() => setHitSeat(null), 360);
+  }, []);
+
+  const startMatch = useCallback(
+    (
+      mode: 'ai' | 'local' | 'demo',
+      cfg: MatchConfig = matchConfig,
+      p1Name?: string,
+      p2Name?: string,
+      diff: AiDifficulty = aiDifficulty,
+    ) => {
+      clearTimers();
+      setArenaFadingOut(false);
+      setPendingClashState(null);
+      lastAnimatedClashKeyRef.current = '';
+      matchSessionIdRef.current = `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      recordedMatchIdRef.current = '';
+      setLastMatchRecap(null);
+      setActiveRoomCode(null);
+      setMyOnlineSeat(null);
+      setRoomStatus(null);
+      setOnlineNotice('');
+      setMatchConfig(cfg);
+      setAiDifficulty(diff);
+      const resolvedP1 = p1Name || profile?.displayName || 'Player 1';
+      const fresh = createInitialMatch(
+        cfg,
+        mode,
+        resolvedP1,
+        p2Name ?? (mode === 'ai' ? 'Robot AI' : mode === 'demo' ? 'Sparring Bot' : 'Player 2'),
+        diff,
+      );
+      setGameState(fresh);
+      setScreen('playing');
+      setCustomOpen(false);
+      setOnlineOpen(false);
+      setProfileOpen(false);
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    },
+    [aiDifficulty, clearTimers, matchConfig, profile?.displayName],
+  );
+
+  // Record finished match outcome into Career Profile (K/D, MMR, Badges, History) once per match
+  useEffect(() => {
+    if (screen !== 'gameover' || !gameState.matchWinner || !profile) return;
+    const matchId = matchSessionIdRef.current;
+    if (recordedMatchIdRef.current === matchId) return;
+    recordedMatchIdRef.current = matchId;
+
+    const mySeat: SeatId = gameState.mode === 'online' && myOnlineSeat === 'p2' ? 'p2' : 'p1';
+    const oppSeat: SeatId = mySeat === 'p1' ? 'p2' : 'p1';
+    const won = gameState.matchWinner === mySeat;
+    const myTelemetry = gameState.seatStats?.[mySeat] ?? {
+      kills: gameState.players[mySeat].wins,
+      deaths: gameState.players[oppSeat].wins,
+      clashesWon: 0,
+      clashesParried: 0,
+      damageDealt: 0,
+      damageBlocked: 0,
+      healed: 0,
+      biggestRoll: gameState.stats.biggestRoll,
+      coinTossWon: false,
+      skillCounts: {},
+    };
+
+    void recordMatchOutcomeToProfile(profile, user, {
+      matchId,
+      mode: gameState.mode,
+      aiDifficulty: gameState.aiDifficulty,
+      opponentName: gameState.players[oppSeat].name,
+      won,
+      totalClashes: gameState.stats.totalClashes,
+      seatTelemetry: myTelemetry,
+    })
+      .then((res) => {
+        setProfile(res.nextProfile);
+        setLastMatchRecap(res);
+        setRecentMatches((prev) => [res.historyEntry, ...prev].slice(0, 20));
+        return fetchArenaLeaderboard(user, res.nextProfile).then(setLeaderboard);
+      })
+      .catch((err) => {
+        console.warn('Unable to record match telemetry:', err);
+      });
+  }, [gameState, myOnlineSeat, profile, screen, user]);
+
+  // STEP 0: 3D Cricket Coin Flip Toss Screen at Match Start
+  const showCoinToss = useMemo(() => {
+    if (screen !== 'playing') return false;
+    if (gameState.phase !== 'coin_toss') return false;
+    if (gameState.mode === 'online' && roomStatus !== 'playing') return false;
+    return true;
+  }, [gameState.mode, gameState.phase, roomStatus, screen]);
+
+  const canInteractCaller = useMemo(() => {
+    if (!showCoinToss) return false;
+    if (gameState.mode === 'online') return myOnlineSeat === gameState.coinToss.callerSeat;
+    return true;
+  }, [gameState.coinToss.callerSeat, gameState.mode, myOnlineSeat, showCoinToss]);
+
+  // STEP 1: Dedicated White Shop Screen (After Coin Toss & After Every KO)
+  const showDedicatedShop = useMemo(() => {
+    if (screen !== 'playing') return false;
+    if (gameState.phase !== 'shop_roll' && gameState.phase !== 'shop_buy') return false;
+    if (gameState.mode === 'online') {
+      if (roomStatus !== 'playing') return false;
+      return gameState.turnSeat === myOnlineSeat;
+    }
+    if (gameState.mode === 'ai' || gameState.mode === 'demo') {
+      return gameState.turnSeat === 'p1';
+    }
+    return true;
+  }, [gameState.mode, gameState.phase, gameState.turnSeat, myOnlineSeat, roomStatus, screen]);
+
+  const canInteractShop = showDedicatedShop;
+
+  const canInteractP1 = useMemo(() => {
+    if (screen !== 'playing' || gameState.phase !== 'attack_select' || pendingClashState || arenaFadingOut) {
+      return false;
+    }
+    if (gameState.mode === 'online') return roomStatus === 'playing' && myOnlineSeat === 'p1';
+    return true;
+  }, [arenaFadingOut, gameState.mode, gameState.phase, myOnlineSeat, pendingClashState, roomStatus, screen]);
+
+  const canInteractP2 = useMemo(() => {
+    if (screen !== 'playing' || gameState.phase !== 'attack_select' || pendingClashState || arenaFadingOut) {
+      return false;
+    }
+    if (gameState.mode === 'local') return true;
+    if (gameState.mode === 'online') return roomStatus === 'playing' && myOnlineSeat === 'p2';
+    return false;
+  }, [arenaFadingOut, gameState.mode, gameState.phase, myOnlineSeat, pendingClashState, roomStatus, screen]);
+
+  // COIN TOSS HANDLERS
+  const handleTossCoin = useCallback(
+    (call: CoinSide) => {
+      if (!canInteractCaller || gameState.phase !== 'coin_toss') return;
+      const next = resolveCoinToss(gameState, call);
+      commitState(next);
+    },
+    [canInteractCaller, commitState, gameState],
+  );
+
+  const handleClaimTossReward = useCallback(
+    (reward: TossReward) => {
+      if (gameState.phase !== 'coin_toss' || !gameState.coinToss.winnerSeat) return;
+      soundFx.playCoinBuy();
+      let next = claimTossReward(gameState, reward);
+      if ((next.mode === 'ai' || next.mode === 'demo') && next.phase === 'shop_roll' && next.turnSeat === 'p2') {
+        next = runAiShopTurn(next);
+      }
+      commitState(next);
+    },
+    [commitState, gameState],
+  );
+
+  // SHOP HANDLERS
+  const handleSpinOne = useCallback(() => {
+    if (!canInteractShop || gameState.phase !== 'shop_roll' || isRollingShop) return;
+    soundFx.playDiceRoll(1);
+    setIsRollingShop(true);
+    animTimerRef.current = window.setTimeout(() => {
+      setIsRollingShop(false);
+      commitState(performSingleShopSpin(gameState));
+    }, 150);
+  }, [canInteractShop, commitState, gameState, isRollingShop]);
+
+  const handleSpinAll = useCallback(() => {
+    if (!canInteractShop || gameState.phase !== 'shop_roll' || isRollingShop) return;
+    soundFx.playDiceRoll(6);
+    setIsRollingShop(true);
+    animTimerRef.current = window.setTimeout(() => {
+      setIsRollingShop(false);
+      commitState(performShopRoll(gameState));
+    }, 240);
+  }, [canInteractShop, commitState, gameState, isRollingShop]);
+
+  const handleRerollShop = useCallback(() => {
+    if (!canInteractShop || gameState.phase !== 'shop_buy' || isRollingShop) return;
+    soundFx.playDiceRoll(6);
+    setIsRollingShop(true);
+    animTimerRef.current = window.setTimeout(() => {
+      setIsRollingShop(false);
+      commitState(rerollShopOffers(gameState));
+    }, 220);
+  }, [canInteractShop, commitState, gameState, isRollingShop]);
+
+  const handleBuyOffer = useCallback(
+    (code: string) => {
+      if (!canInteractShop || gameState.phase !== 'shop_buy') return;
+      const next = purchaseOrUpgradeOffer(gameState, code);
+      if (next !== gameState) {
+        soundFx.playCoinBuy();
+        commitState(next);
+      }
+    },
+    [canInteractShop, commitState, gameState],
+  );
+
+  const handleUpgradeOwned = useCallback(
+    (code: string) => {
+      if (!canInteractShop || gameState.phase !== 'shop_buy') return;
+      const next = upgradeOwnedAttack(gameState, code);
+      if (next !== gameState) {
+        soundFx.playCoinBuy();
+        commitState(next);
+      }
+    },
+    [canInteractShop, commitState, gameState],
+  );
+
+  const handleToggleActiveSkill = useCallback(
+    (code: string) => {
+      if (!canInteractShop || gameState.phase !== 'shop_buy') return;
+      const next = toggleActiveSkill(gameState, gameState.turnSeat, code);
+      if (next !== gameState) {
+        commitState(next);
+      }
+    },
+    [canInteractShop, commitState, gameState],
+  );
+
+  const handleShuffleActiveSkills = useCallback(() => {
+    if (!canInteractShop || gameState.phase !== 'shop_buy') return;
+    soundFx.playDiceRoll(3);
+    const next = shuffleActiveSkills(gameState, gameState.turnSeat);
+    commitState(next);
+  }, [canInteractShop, commitState, gameState]);
+
+  const handleFinishShop = useCallback(() => {
+    if (!canInteractShop || gameState.phase !== 'shop_buy') return;
+    let next = finishPlayerShop(gameState);
+    if ((next.mode === 'ai' || next.mode === 'demo') && next.phase === 'shop_roll' && next.turnSeat === 'p2') {
+      next = runAiShopTurn(next);
+    }
+    commitState(next);
+  }, [canInteractShop, commitState, gameState]);
+
+  // BATTLE / SINGLE-ACTION SELECTION & ANIMATED STICK-FIGURE CLASH HANDLERS
+  const handleSelectAttack = useCallback(
+    (seat: SeatId, code: string) => {
+      if (seat === 'p1' && !canInteractP1) return;
+      if (seat === 'p2' && !canInteractP2) return;
+      setGameState((prev) => selectPlayerAttack(prev, seat, code));
+    },
+    [canInteractP1, canInteractP2],
+  );
+
+  const handleClashAnimationComplete = useCallback(() => {
+    if (!pendingClashState) return;
+    const resolved = pendingClashState;
+    setPendingClashState(null);
+    setArenaFadingOut(false);
+
+    if (resolved.lastClash && resolved.lastClash.damageDealt > 0 && resolved.lastClash.winnerSeat !== 'tie') {
+      const defender: SeatId = resolved.lastClash.winnerSeat === 'p1' ? 'p2' : 'p1';
+      triggerHitFeedback(defender, resolved.lastClash.damageDealt >= 6);
+    }
+    commitState(resolved);
+  }, [commitState, pendingClashState, triggerHitFeedback]);
+
+  const handleLockReady = useCallback(
+    (seat: SeatId) => {
+      if (
+        screen !== 'playing' ||
+        gameState.phase !== 'attack_select' ||
+        pendingClashState ||
+        arenaFadingOut
+      ) {
+        return;
+      }
+      if (seat === 'p1' && !canInteractP1) return;
+      if (seat === 'p2' && !canInteractP2) return;
+
+      const isVsAi = gameState.mode === 'ai' || gameState.mode === 'demo';
+      const willTriggerClash =
+        isVsAi ||
+        (seat === 'p1' && gameState.readyForClash.p2) ||
+        (seat === 'p2' && gameState.readyForClash.p1);
+
+      if (willTriggerClash) {
+        // Resolve the classic simultaneous clash, fade out stats screen, then play Stick-Figure Clash Arena!
+        let next = gameState;
+        if (isVsAi) {
+          const aiCode = chooseAiAttack(next, 'p2');
+          next = lockPlayerReady(next, 'p2', aiCode);
+          next = lockPlayerReady(next, 'p1', next.selectedAttacks.p1);
+        } else {
+          next = lockPlayerReady(next, seat, next.selectedAttacks[seat]);
+        }
+
+        lastAnimatedClashKeyRef.current = `${next.roundNumber}-${next.turnNumber}`;
+        setArenaFadingOut(true);
+        animTimerRef.current = window.setTimeout(() => {
+          setPendingClashState(next);
+        }, 220);
+      } else {
+        soundFx.playCoinBuy();
+        const next = lockPlayerReady(gameState, seat, gameState.selectedAttacks[seat]);
+        commitState(next);
+      }
+    },
+    [
+      arenaFadingOut,
+      canInteractP1,
+      canInteractP2,
+      commitState,
+      gameState,
+      pendingClashState,
+      screen,
+    ],
+  );
+
+  const handleNextClash = useCallback(() => {
+    if (screen !== 'playing' || gameState.phase !== 'clash_result') return;
+    if (gameState.mode === 'online' && roomStatus !== 'playing') return;
+    commitState(continueToNextClash(gameState));
+  }, [commitState, gameState, roomStatus, screen]);
+
+  // AFTER ONE DIES (0 HP) -> Open Shop + Draw Random 3 Active Skills!
+  const handleNextRoundShop = useCallback(() => {
+    if (screen !== 'playing' || gameState.phase !== 'round_over') return;
+    if (gameState.mode === 'online' && roomStatus !== 'playing') return;
+    commitState(startNextRound(gameState));
+  }, [commitState, gameState, roomStatus, screen]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (pendingClashState) return;
+
+      if (screen === 'title' && !guideOpen && !customOpen && !onlineOpen && !profileOpen) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          startMatch('ai');
+        }
+      }
+
+      if (e.key === 'g' || e.key === 'G') {
+        e.preventDefault();
+        setGuideOpen((prev) => !prev);
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        setMuted(soundFx.toggleMute());
+      } else if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
+        if (guideOpen) setGuideOpen(false);
+        else if (customOpen) setCustomOpen(false);
+        else if (onlineOpen) setOnlineOpen(false);
+        else if (profileOpen) setProfileOpen(false);
+        else if (logOpen) setLogOpen(false);
+        else if (screen === 'playing') setScreen('paused');
+        else if (screen === 'paused') setScreen('playing');
+      } else if ((e.key === 'r' || e.key === 'R') && screen === 'playing') {
+        if (canInteractShop && gameState.phase === 'shop_roll') handleSpinOne();
+        else if (canInteractP1 && (gameState.mode === 'ai' || gameState.mode === 'demo')) {
+          handleLockReady('p1');
+        } else if (gameState.phase === 'clash_result') {
+          handleNextClash();
+        } else if (gameState.phase === 'round_over') {
+          handleNextRoundShop();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    canInteractP1,
+    canInteractShop,
+    customOpen,
+    gameState.mode,
+    gameState.phase,
+    guideOpen,
+    handleLockReady,
+    handleNextClash,
+    handleNextRoundShop,
+    handleSpinOne,
+    logOpen,
+    onlineOpen,
+    pendingClashState,
+    profileOpen,
+    screen,
+    startMatch,
+  ]);
+
+  const coachAdvice = useMemo(
+    () => (gameState.mode === 'demo' ? getCoachAdvice(gameState) : null),
+    [gameState],
+  );
+
+  const handleLeaveArenaToTitle = async () => {
+    clearTimers();
+    setArenaFadingOut(false);
+    setPendingClashState(null);
+    if (gameState.mode === 'online' && activeRoomCode) {
+      if (roomStatus === 'waiting' && myOnlineSeat === 'p1') {
+        await cancelWaitingRoom(activeRoomCode).catch(() => {});
+      } else if (roomStatus === 'playing' && myOnlineSeat) {
+        await forfeitOnlineRoom(activeRoomCode, myOnlineSeat).catch(() => {});
+      }
+    }
+    setActiveRoomCode(null);
+    setMyOnlineSeat(null);
+    setRoomStatus(null);
+    setScreen('title');
+  };
+
+  const handleRestartMatch = () => {
+    if (gameState.mode === 'online') {
+      setOnlineOpen(true);
+      setScreen('playing');
+      return;
+    }
+    startMatch(
+      gameState.mode,
+      gameState.config,
+      gameState.players.p1.name,
+      gameState.players.p2.name,
+      gameState.aiDifficulty,
+    );
+  };
+
+  const hideP1Choice =
+    gameState.phase === 'attack_select' &&
+    ((gameState.mode === 'local' && gameState.readyForClash.p1) ||
+      (gameState.mode === 'online' && myOnlineSeat === 'p2'));
+
+  const hideP2Choice =
+    gameState.phase === 'attack_select' &&
+    ((gameState.mode === 'local' && gameState.readyForClash.p2) ||
+      (gameState.mode === 'online' && myOnlineSeat === 'p1') ||
+      gameState.mode === 'ai' ||
+      gameState.mode === 'demo');
+
+  const modSpec = getRoundModifier(gameState.roundModifier);
+
+  return (
+    <div className={screen === 'title' ? 'min-h-screen bg-[#0D1A18] text-[#F1ECE1]' : 'min-h-screen bg-white text-slate-900'}>
+      {/* STICK-FIGURE CLASH ARENA OVERLAY (Connected to "Clash!" Button) */}
+      {pendingClashState?.lastClash && (
+        <StickFigureClashCanvas
+          clash={pendingClashState.lastClash}
+          p1Name={pendingClashState.players.p1.name}
+          p2Name={pendingClashState.players.p2.name}
+          isKoBlow={
+            pendingClashState.phase === 'round_over' || pendingClashState.phase === 'match_over'
+          }
+          soundEnabled={!muted}
+          onComplete={handleClashAnimationComplete}
+        />
+      )}
+
+      {screen === 'title' ? (
+        <TitleScreen
+          aiDifficulty={aiDifficulty}
+          profile={profile}
+          authBusy={authBusy}
+          onChangeAiDifficulty={setAiDifficulty}
+          onGuestLogin={handleGuestLogin}
+          onGoogleLogin={handleGoogleLogin}
+          onOpenProfile={(tab = 'overview') => {
+            setProfileTab(tab);
+            setProfileOpen(true);
+          }}
+          onStartAi={() => startMatch('ai')}
+          onStartLocal={() => startMatch('local')}
+          onStartDemo={() => startMatch('demo')}
+          onOpenOnline={() => setOnlineOpen(true)}
+          onOpenCustom={() => setCustomOpen(true)}
+          onOpenGuide={() => setGuideOpen(true)}
+        />
+      ) : (
+        <div
+          className={`max-w-[1320px] mx-auto px-3 sm:px-6 py-4 space-y-4 transition-opacity duration-200 ${
+            arenaFadingOut || pendingClashState ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+        >
+          {/* Clean Minimal White Header Bar */}
+          <header className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+              <span className="font-display text-lg font-extrabold text-slate-900 whitespace-nowrap">
+                Apex Dice
+              </span>
+              <span className="text-slate-300" aria-hidden="true">
+                ·
+              </span>
+              <span className="text-xs sm:text-sm font-medium text-slate-600 truncate">
+                {gameState.mode === 'ai'
+                  ? `Vs Robot AI (${gameState.aiDifficulty})`
+                  : gameState.mode === 'demo'
+                  ? 'Guided Demo Tutor'
+                  : gameState.mode === 'online'
+                  ? `Online Room ${activeRoomCode ?? ''}`
+                  : 'Local 2 Players'}
+              </span>
+              <span className="hidden sm:inline text-slate-300" aria-hidden="true">
+                ·
+              </span>
+              <span className="hidden sm:inline font-mono text-xs font-bold text-amber-700 tabular-nums whitespace-nowrap">
+                {gameState.phase === 'coin_toss'
+                  ? `Match Toss · First to ${gameState.config.targetWins} KOs`
+                  : `Round ${gameState.roundNumber} · Clash ${gameState.turnNumber} · First to ${gameState.config.targetWins} KOs`}
+              </span>
+              {gameState.roundModifier !== 'standard' && (
+                <span className="hidden md:inline-flex items-center gap-1 font-mono text-xs font-bold text-indigo-700 whitespace-nowrap">
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  {modSpec.name}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="hud-profile-btn"
+                onClick={() => {
+                  setProfileTab('overview');
+                  setProfileOpen(true);
+                }}
+                aria-label="Open Duelist Profile and K/D Stats"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-semibold text-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <UserCheck className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
+                {profile ? `${formatKdRatio(profile.kills, profile.deaths)} K/D` : 'Profile'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLogOpen((prev) => !prev)}
+                aria-label="Toggle Battle History Log"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  logOpen
+                    ? 'bg-slate-900 border-slate-900 text-white'
+                    : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" aria-hidden="true" />
+                Log
+              </button>
+              <button
+                type="button"
+                onClick={() => setGuideOpen(true)}
+                aria-label="Open Rulebook and Skill Codex"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-semibold text-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
+                Codex
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomOpen(true)}
+                aria-label="Open Custom Match Setup"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-semibold text-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                Rules
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setMuted(soundFx.toggleMute());
+                }}
+                aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+                className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 transition-colors cursor-pointer"
+              >
+                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setScreen(screen === 'paused' ? 'playing' : 'paused');
+                }}
+                aria-label="Pause game"
+                className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 transition-colors cursor-pointer"
+              >
+                <Pause className="w-4 h-4" />
+              </button>
+            </div>
+          </header>
+
+          {/* Collapsible Battle Log Drawer */}
+          {logOpen && (
+            <section
+              aria-label="Battle History Log"
+              data-testid="battle-log-drawer"
+              className="rounded-xl bg-slate-50 border-2 border-slate-300 p-3.5 space-y-2"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-display text-sm font-bold text-slate-900">
+                  Match History ({gameState.log.length} Events)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLogOpen(false)}
+                  aria-label="Close battle log"
+                  className="p-1 rounded-md text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="max-h-36 overflow-y-auto space-y-1 text-xs font-mono">
+                {gameState.log.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="flex items-baseline gap-2 py-1 border-b border-slate-200/70 last:border-0 text-slate-700"
+                  >
+                    <span className="text-slate-400 shrink-0">
+                      R{entry.round}·C{entry.turn}
+                    </span>
+                    <span>{entry.text}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Online Waiting Lobby or Notice */}
+          {gameState.mode === 'online' && activeRoomCode && roomStatus === 'waiting' && (
+            <WaitingLobbyBanner
+              code={activeRoomCode}
+              onCancel={() => void handleLeaveArenaToTitle()}
+            />
+          )}
+
+          {onlineNotice && (
+            <div className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
+              <span>{onlineNotice}</span>
+              <button
+                type="button"
+                onClick={() => setOnlineNotice('')}
+                className="text-amber-700 font-bold cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* Chess.com-style Demo Tutor Strip */}
+          {coachAdvice && (
+            <section
+              aria-label="Demo Tutor Coach"
+              data-testid="demo-coach-panel"
+              className="rounded-xl bg-slate-50 border-2 border-amber-300 p-3 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-amber-800 font-display font-bold text-xs sm:text-sm min-w-0">
+                  <GraduationCap className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Demo Coach · {coachAdvice.phaseTitle}</span>
+                </div>
+                <span className="hidden sm:inline text-[11px] font-mono text-slate-500 whitespace-nowrap shrink-0">
+                  Live Tactical Guide
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="leading-snug text-slate-800">
+                    <span className="font-bold text-emerald-800">Do This: </span>
+                    {coachAdvice.doTip}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="leading-snug text-slate-800">
+                    <span className="font-bold text-rose-800">Avoid This: </span>
+                    {coachAdvice.dontTip}
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* STEP 0: 3D ORBIT CRICKET COIN FLIP SCREEN */}
+          {showCoinToss ? (
+            <CoinToss3D
+              state={gameState}
+              canInteractCaller={canInteractCaller}
+              myOnlineSeat={myOnlineSeat}
+              onTossCoin={handleTossCoin}
+              onClaimReward={handleClaimTossReward}
+            />
+          ) : showDedicatedShop ? (
+            /* STEP 1: DEDICATED WHITE SHOP SCREEN (After Coin Toss & After Every KO) */
+            <ShopScreen
+              state={gameState}
+              isRollingShop={isRollingShop}
+              coachHighlightCode={coachAdvice?.highlightCode}
+              onSpinOne={handleSpinOne}
+              onSpinAll={handleSpinAll}
+              onRerollShop={handleRerollShop}
+              onBuyOffer={handleBuyOffer}
+              onUpgradeOwned={handleUpgradeOwned}
+              onToggleActiveSkill={handleToggleActiveSkill}
+              onShuffleActiveSkills={handleShuffleActiveSkills}
+              onFinishShop={handleFinishShop}
+            />
+          ) : (
+            /* STEP 2: CRISP WHITE 4-QUADRANT BATTLE ARENA (Single-Action Pick + Stick-Figure Clash!) */
+            <div className="space-y-4">
+              <QuadrantBoard
+                p1={gameState.players.p1}
+                p2={gameState.players.p2}
+                p1Profile={gameState.mode === 'online' && myOnlineSeat === 'p2' ? null : profile}
+                targetWins={gameState.config.targetWins}
+                phase={gameState.phase}
+                selectedAttacks={gameState.selectedAttacks}
+                readyForClash={gameState.readyForClash}
+                canInteractP1={canInteractP1}
+                canInteractP2={canInteractP2}
+                hideP1Choice={hideP1Choice}
+                hideP2Choice={hideP2Choice}
+                coachHighlightCode={coachAdvice?.highlightCode}
+                hitSeat={hitSeat}
+                onSelectAttack={handleSelectAttack}
+                onLockReady={gameState.mode === 'local' ? handleLockReady : undefined}
+              />
+
+              <BattleBar
+                state={gameState}
+                myOnlineSeat={myOnlineSeat}
+                isRollingClash={arenaFadingOut || Boolean(pendingClashState)}
+                onLockReady={handleLockReady}
+                onNextClash={handleNextClash}
+                onNextRoundShop={handleNextRoundShop}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* PAUSE MODAL */}
+      {screen === 'paused' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Game Paused"
+          className="fixed inset-0 z-40 bg-slate-900/60 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white border-2 border-slate-300 p-6 space-y-5 shadow-2xl text-slate-900">
+            <div className="space-y-1">
+              <h2 className="font-display text-2xl font-bold text-slate-900">Match Paused</h2>
+              <p className="text-xs font-mono text-slate-600 tabular-nums">
+                Round {gameState.roundNumber} · {gameState.players.p1.name} {gameState.players.p1.wins}–
+                {gameState.players.p2.wins} {gameState.players.p2.name}
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setScreen('playing')}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm cursor-pointer"
+              >
+                <Play className="w-4 h-4" aria-hidden="true" />
+                Resume Match
+              </button>
+              <button
+                type="button"
+                onClick={handleRestartMatch}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 font-semibold text-sm cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                {gameState.mode === 'online' ? 'Switch Online Room' : 'Restart Match'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setScreen('playing');
+                  setGuideOpen(true);
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 font-semibold text-sm cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4 text-amber-600" aria-hidden="true" />
+                Open Rulebook &amp; Codex
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLeaveArenaToTitle()}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-sm cursor-pointer"
+              >
+                <Home className="w-4 h-4" aria-hidden="true" />
+                Return to Title
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* VICTORY / GAME OVER MODAL WITH MATCH STATS */}
+      {screen === 'gameover' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Match Results"
+          className="fixed inset-0 z-40 bg-slate-900/60 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white border-2 border-amber-400 p-6 space-y-5 shadow-2xl text-slate-900">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center shrink-0">
+                <Trophy className="w-6 h-6 text-amber-600" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 className="font-display text-2xl font-extrabold text-slate-900">
+                  {gameState.matchWinner === 'p1'
+                    ? `${gameState.players.p1.name} Wins!`
+                    : `${gameState.players.p2.name} Wins!`}
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Match completed in {gameState.roundNumber} round
+                  {gameState.roundNumber === 1 ? '' : 's'}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 text-center font-mono tabular-nums">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <div className="text-[11px] text-slate-500">{gameState.players.p1.name}</div>
+                <div className="text-xl font-extrabold text-amber-600 mt-0.5">
+                  {gameState.players.p1.wins}
+                </div>
+                <div className="text-[10px] text-slate-500">KOs</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <div className="text-[11px] text-slate-500">Target</div>
+                <div className="text-xl font-extrabold text-slate-900 mt-0.5">
+                  {gameState.config.targetWins}
+                </div>
+                <div className="text-[10px] text-slate-500">KOs</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <div className="text-[11px] text-slate-500">{gameState.players.p2.name}</div>
+                <div className="text-xl font-extrabold text-rose-600 mt-0.5">
+                  {gameState.players.p2.wins}
+                </div>
+                <div className="text-[10px] text-slate-500">KOs</div>
+              </div>
+            </div>
+
+            {/* Match K/D, Damage & MMR Telemetry */}
+            {(() => {
+              const seat: SeatId = gameState.mode === 'online' && myOnlineSeat === 'p2' ? 'p2' : 'p1';
+              const sStats = gameState.seatStats?.[seat];
+              const mKills = sStats?.kills ?? gameState.players[seat].wins;
+              const mDeaths = sStats?.deaths ?? gameState.players[seat === 'p1' ? 'p2' : 'p1'].wins;
+              const mKd = formatKdRatio(mKills, mDeaths);
+              return (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-4 gap-2 text-center font-mono tabular-nums text-xs">
+                    <div className="rounded-lg bg-slate-900 text-white p-2">
+                      <div className="font-extrabold text-amber-400">{mKd}</div>
+                      <div className="text-[10px] text-slate-300">Match K/D</div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 p-2">
+                      <div className="font-extrabold text-rose-600">{sStats?.damageDealt ?? 0}</div>
+                      <div className="text-[10px] text-slate-500">DMG Dealt</div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 p-2">
+                      <div className="font-extrabold text-amber-600">{sStats?.clashesParried ?? 0}</div>
+                      <div className="text-[10px] text-slate-500">Parries</div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 p-2">
+                      <div className="font-extrabold text-slate-900">{gameState.stats.biggestRoll}</div>
+                      <div className="text-[10px] text-slate-500">Top Roll</div>
+                    </div>
+                  </div>
+
+                  {lastMatchRecap ? (
+                    <div className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                      <div>
+                        <span className="font-bold text-slate-900">
+                          Career MMR: {lastMatchRecap.nextProfile.rating}{' '}
+                        </span>
+                        <span
+                          className={`font-extrabold ${
+                            lastMatchRecap.ratingDelta >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          ({lastMatchRecap.ratingDelta >= 0 ? `+${lastMatchRecap.ratingDelta}` : lastMatchRecap.ratingDelta})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileTab('overview');
+                          setProfileOpen(true);
+                        }}
+                        className="font-sans font-bold text-amber-800 hover:text-amber-700 cursor-pointer"
+                      >
+                        Career K/D: {formatKdRatio(lastMatchRecap.nextProfile.kills, lastMatchRecap.nextProfile.deaths)} →
+                      </button>
+                    </div>
+                  ) : (
+                    !profile && (
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-600">Sign in as Guest to save career K/D &amp; MMR.</span>
+                        <button
+                          type="button"
+                          disabled={authBusy}
+                          onClick={() => void handleGuestLogin()}
+                          className="font-bold text-amber-700 hover:text-amber-600 cursor-pointer whitespace-nowrap"
+                        >
+                          Save as Guest
+                        </button>
+                      </div>
+                    )
+                  )}
+
+                  {lastMatchRecap && lastMatchRecap.newlyUnlockedBadges.length > 0 && (
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-300 px-3.5 py-2 text-xs text-emerald-900 flex items-center gap-2">
+                      <Award className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                      <span>
+                        <strong>Badge Unlocked:</strong>{' '}
+                        {lastMatchRecap.newlyUnlockedBadges.map((b) => b.name).join(', ')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            <p className="text-xs font-mono text-slate-700 bg-slate-50 rounded-xl p-3 border border-slate-200">
+              {gameState.lastActionSummary}
+            </p>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                data-start="true"
+                onClick={handleRestartMatch}
+                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm cursor-pointer whitespace-nowrap"
+              >
+                {gameState.mode === 'online' ? (
+                  <>
+                    <Wifi className="w-4 h-4" aria-hidden="true" />
+                    New Online Room
+                  </>
+                ) : (
+                  <>
+                    <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                    Play Again
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLeaveArenaToTitle()}
+                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 font-semibold text-sm cursor-pointer whitespace-nowrap"
+              >
+                <Home className="w-4 h-4" aria-hidden="true" />
+                Title Menu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODALS */}
+      <GuidebookModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+
+      <ProfileModal
+        open={profileOpen}
+        initialTab={profileTab}
+        profile={profile}
+        recentMatches={recentMatches}
+        leaderboard={leaderboard}
+        authBusy={authBusy}
+        anonymousAuthNotice={anonymousAuthNotice}
+        onClose={() => setProfileOpen(false)}
+        onGuestLogin={handleGuestLogin}
+        onGoogleLogin={handleGoogleLogin}
+        onUpgradeGuestToGoogle={handleUpgradeGuestToGoogle}
+        onSignOut={handleSignOut}
+        onSaveIdentity={handleSaveIdentity}
+        onRefreshLeaderboard={handleRefreshLeaderboard}
+      />
+
+      <CustomMatchModal
+        open={customOpen}
+        initialConfig={matchConfig}
+        initialDifficulty={aiDifficulty}
+        onClose={() => setCustomOpen(false)}
+        onLaunchMatch={({ mode, config, p1Name, p2Name, aiDifficulty: diff }) =>
+          startMatch(mode, config, p1Name, p2Name, diff)
+        }
+        onApplyForOnline={(cfg) => {
+          setMatchConfig(cfg);
+          setCustomOpen(false);
+          setOnlineOpen(true);
+        }}
+      />
+
+      <OnlineRoomModal
+        open={onlineOpen}
+        user={user}
+        authLoading={authLoading}
+        config={matchConfig}
+        initialJoinCode={initialRoomCode}
+        onClose={() => setOnlineOpen(false)}
+        onSignIn={async () => {
+          await handleUpgradeGuestToGoogle();
+        }}
+        onSignOut={handleSignOut}
+        onRoomEntered={(code, seat) => {
+          clearTimers();
+          setArenaFadingOut(false);
+          setPendingClashState(null);
+          lastAnimatedClashKeyRef.current = '';
+          matchSessionIdRef.current = `m_${Date.now().toString(36)}_${code}`;
+          recordedMatchIdRef.current = '';
+          setLastMatchRecap(null);
+          setActiveRoomCode(code);
+          setMyOnlineSeat(seat);
+          setOnlineNotice('');
+          setOnlineOpen(false);
+          setScreen('playing');
+        }}
+        onOpenCustomSetup={() => {
+          setOnlineOpen(false);
+          setCustomOpen(true);
+        }}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <ApexDiceApp />
+    </ErrorBoundary>
+  );
+}

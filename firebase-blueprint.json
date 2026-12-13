@@ -1,0 +1,344 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Multiplayer Game Room",
+      "description": "Real-time synchronized two-player match room keyed by a 6-character alphanumeric room code.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$",
+          "description": "6-character uppercase room code matching document ID."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of Player 1 (room creator)."
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display name of Player 1."
+        },
+        "guestUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "Authenticated Firebase UID of Player 2 once joined, or empty string while waiting."
+        },
+        "guestName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "Display name of Player 2."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished"],
+          "description": "Lifecycle status of the online room."
+        },
+        "winnerSeat": {
+          "type": "string",
+          "enum": ["none", "p1", "p2"],
+          "description": "Winning player seat once match reaches finished status."
+        },
+        "turnSeat": {
+          "type": "string",
+          "enum": ["p1", "p2"],
+          "description": "Seat currently shopping during shop phases."
+        },
+        "phase": {
+          "type": "string",
+          "enum": ["coin_toss", "shop_roll", "shop_buy", "attack_select", "clash_result", "round_over", "match_over"],
+          "description": "Current turn sub-phase."
+        },
+        "coinToss": {
+          "type": "object",
+          "description": "Opening 3D cricket coin toss call, result, winner seat, and selected reward."
+        },
+        "roundModifier": {
+          "type": "string",
+          "enum": ["standard", "power_surge", "fortified", "vampiric", "golden_clash", "overcharge"],
+          "description": "Active Arena Modifier for the current round."
+        },
+        "roundNumber": {
+          "type": "number",
+          "description": "Current round number within the match (1-99)."
+        },
+        "turnNumber": {
+          "type": "number",
+          "description": "Clash counter within the current round (1-999)."
+        },
+        "config": {
+          "type": "object",
+          "description": "Match configuration including maxHealth, startingCredits, creditsPerTurn, targetWins, and enabledCodes."
+        },
+        "p1State": {
+          "type": "object",
+          "description": "Player 1 vitals, credits, wins, streak, owned attacks, and activeSkills (max 3)."
+        },
+        "p2State": {
+          "type": "object",
+          "description": "Player 2 vitals, credits, wins, streak, owned attacks, and activeSkills (max 3)."
+        },
+        "shopCompleted": {
+          "type": "object",
+          "description": "Map {p1: boolean, p2: boolean} tracking which seats finished shopping this round."
+        },
+        "shopSpins": {
+          "type": "array",
+          "description": "Up to 6 raw triangular die spin results for the active shopper."
+        },
+        "shopOffers": {
+          "type": "array",
+          "description": "Up to 3 decimal attack codes rolled for the shop."
+        },
+        "selectedAttacks": {
+          "type": "object",
+          "description": "Map {p1: string, p2: string} of each player's chosen attack code."
+        },
+        "selectedHands": {
+          "type": "object",
+          "description": "Visual hand snapshot mapping for stick-figure clash rendering."
+        },
+        "readyForClash": {
+          "type": "object",
+          "description": "Map {p1: boolean, p2: boolean} tracking which players locked in Ready."
+        },
+        "lastActionSummary": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Human-readable description of the most recent move."
+        },
+        "lastClash": {
+          "type": "object",
+          "description": "Structured details of the most recent simultaneous D6 clash."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last room mutation."
+        }
+      },
+      "required": [
+        "code",
+        "hostUid",
+        "hostName",
+        "guestUid",
+        "guestName",
+        "status",
+        "winnerSeat",
+        "turnSeat",
+        "phase",
+        "coinToss",
+        "roundModifier",
+        "roundNumber",
+        "turnNumber",
+        "config",
+        "p1State",
+        "p2State",
+        "shopCompleted",
+        "shopSpins",
+        "shopOffers",
+        "selectedAttacks",
+        "selectedHands",
+        "readyForClash",
+        "lastActionSummary",
+        "lastClash",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerProfile": {
+      "title": "Arena Player Profile & Career K/D Stats",
+      "description": "Public non-PII duelist profile storing display identity, avatar emblem, MMR rating, K/D stats, and unlocked badges.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID matching document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Player gamertag shown in arena and leaderboard."
+        },
+        "titleTag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Selectable duelist title tag."
+        },
+        "avatarId": {
+          "type": "string",
+          "enum": ["crown", "sword", "shield", "flame", "dice", "phoenix", "titan", "wolf"],
+          "description": "Emblem icon identifier."
+        },
+        "accountType": {
+          "type": "string",
+          "enum": ["google", "guest"],
+          "description": "Whether account is Google-verified or Guest."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether profile appears on public arena leaderboards."
+        },
+        "rating": {
+          "type": "number",
+          "description": "Arena MMR rating (100-5000)."
+        },
+        "matchesPlayed": { "type": "number" },
+        "matchesWon": { "type": "number" },
+        "matchesLost": { "type": "number" },
+        "kills": { "type": "number", "description": "Total KOs scored." },
+        "deaths": { "type": "number", "description": "Total KOs suffered." },
+        "clashesPlayed": { "type": "number" },
+        "clashesWon": { "type": "number" },
+        "clashesParried": { "type": "number" },
+        "totalDamageDealt": { "type": "number" },
+        "totalDamageBlocked": { "type": "number" },
+        "totalHealed": { "type": "number" },
+        "biggestRoll": { "type": "number" },
+        "bestWinStreak": { "type": "number" },
+        "currentWinStreak": { "type": "number" },
+        "coinTossWins": { "type": "number" },
+        "coinTossTotal": { "type": "number" },
+        "favoriteSkill": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10
+        },
+        "unlockedBadges": {
+          "type": "array",
+          "description": "List of unlocked badge IDs (max 20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "titleTag",
+        "avatarId",
+        "accountType",
+        "isPublic",
+        "rating",
+        "matchesPlayed",
+        "matchesWon",
+        "matchesLost",
+        "kills",
+        "deaths",
+        "clashesPlayed",
+        "clashesWon",
+        "clashesParried",
+        "totalDamageDealt",
+        "totalDamageBlocked",
+        "totalHealed",
+        "biggestRoll",
+        "bestWinStreak",
+        "currentWinStreak",
+        "coinTossWins",
+        "coinTossTotal",
+        "favoriteSkill",
+        "unlockedBadges",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchHistoryEntry": {
+      "title": "Career Match Record",
+      "description": "Immutable per-match outcome snapshot under a player's profile.",
+      "type": "object",
+      "properties": {
+        "matchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["ai", "local", "demo", "online"]
+        },
+        "opponentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "won": { "type": "boolean" },
+        "kills": { "type": "number" },
+        "deaths": { "type": "number" },
+        "damageDealt": { "type": "number" },
+        "damageBlocked": { "type": "number" },
+        "biggestRoll": { "type": "number" },
+        "ratingAfter": { "type": "number" },
+        "ratingDelta": { "type": "number" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "matchId",
+        "ownerUid",
+        "mode",
+        "opponentName",
+        "won",
+        "kills",
+        "deaths",
+        "damageDealt",
+        "damageBlocked",
+        "biggestRoll",
+        "ratingAfter",
+        "ratingDelta",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/Room"
+      },
+      "description": "Real-time multiplayer match rooms indexed by 6-character uppercase room codes."
+    },
+    "/profiles/{uid}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Public duelist profile and cumulative K/D, MMR rating, and combat career statistics."
+    },
+    "/profiles/{uid}/matches/{matchId}": {
+      "schema": {
+        "$ref": "#/entities/MatchHistoryEntry"
+      },
+      "description": "Recent match history records owned by the duelist."
+    }
+  }
+}

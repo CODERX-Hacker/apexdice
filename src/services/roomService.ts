@@ -1,0 +1,599 @@
+import {
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { getAttackSpec } from '../game/catalog';
+import {
+  createFreshSeatTelemetry,
+  createInitialMatch,
+  getHandStanceLabel,
+  sanitizeHandLoadout,
+  sanitizeMatchConfig,
+} from '../game/engine';
+import {
+  AttackLevel,
+  ClashOutcome,
+  CoinSide,
+  CoinTossState,
+  GameState,
+  HandClashSnapshot,
+  HandLoadout,
+  MatchConfig,
+  OwnedAttack,
+  PlayerState,
+  RoundModifierId,
+  SeatId,
+  TossReward,
+  TurnPhase,
+} from '../game/types';
+
+export interface OnlineCoinTossPayload {
+  callerSeat: SeatId;
+  call: 'none' | CoinSide;
+  result: 'none' | CoinSide;
+  winnerSeat: 'none' | SeatId;
+  reward: 'none' | TossReward;
+}
+
+export interface OnlineRoomPlayerPayload {
+  hp: number;
+  maxHp: number;
+  credits: number;
+  shield: number;
+  poison: number;
+  wins: number;
+  streak: number;
+  attacks: OwnedAttack[];
+  activeSkills: string[];
+}
+
+export interface OnlineRoomData {
+  code: string;
+  hostUid: string;
+  hostName: string;
+  guestUid: string;
+  guestName: string;
+  status: 'waiting' | 'playing' | 'finished';
+  winnerSeat: 'none' | 'p1' | 'p2';
+  turnSeat: SeatId;
+  phase: TurnPhase;
+  coinToss: OnlineCoinTossPayload;
+  roundModifier: RoundModifierId;
+  roundNumber: number;
+  turnNumber: number;
+  config: MatchConfig;
+  p1State: OnlineRoomPlayerPayload;
+  p2State: OnlineRoomPlayerPayload;
+  shopCompleted: { p1: boolean; p2: boolean };
+  shopSpins: number[];
+  shopOffers: string[];
+  selectedAttacks: { p1: string; p2: string };
+  selectedHands: { p1: HandLoadout; p2: HandLoadout };
+  readyForClash: { p1: boolean; p2: boolean };
+  lastActionSummary: string;
+  lastClash: Record<string, unknown>;
+}
+
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ROOM_CODE_REGEX = /^[A-Z0-9]{6}$/;
+
+export function normalizeRoomCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+}
+
+export function isValidRoomCode(code: string): boolean {
+  return ROOM_CODE_REGEX.test(code);
+}
+
+export function generateRoomCode(): string {
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += ROOM_CODE_ALPHABET[Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+function toCoinTossPayload(ct: CoinTossState): OnlineCoinTossPayload {
+  return {
+    callerSeat: ct.callerSeat,
+    call: ct.call ?? 'none',
+    result: ct.result ?? 'none',
+    winnerSeat: ct.winnerSeat ?? 'none',
+    reward: ct.reward ?? 'none',
+  };
+}
+
+function fromCoinTossPayload(ct?: OnlineCoinTossPayload): CoinTossState {
+  if (!ct) {
+    return { callerSeat: 'p1', call: null, result: null, winnerSeat: null, reward: null };
+  }
+  return {
+    callerSeat: ct.callerSeat ?? 'p1',
+    call: ct.call === 'none' ? null : ct.call,
+    result: ct.result === 'none' ? null : ct.result,
+    winnerSeat: ct.winnerSeat === 'none' ? null : ct.winnerSeat,
+    reward: ct.reward === 'none' ? null : ct.reward,
+  };
+}
+
+function toPlayerPayload(p: PlayerState): OnlineRoomPlayerPayload {
+  const safeActive = (p.activeSkills && p.activeSkills.length > 0 ? p.activeSkills : ['0.0']).slice(0, 3);
+  return {
+    hp: Math.max(0, Math.min(250, Math.round(p.hp))),
+    maxHp: Math.max(20, Math.min(250, Math.round(p.maxHp))),
+    credits: Math.max(0, Math.min(200, Math.round(p.credits))),
+    shield: 0,
+    poison: Math.max(0, Math.min(50, Math.round(p.poison))),
+    wins: Math.max(0, Math.min(15, Math.round(p.wins))),
+    streak: Math.max(0, Math.min(99, Math.round(p.streak))),
+    attacks: p.attacks.slice(0, 25).map((a) => ({ code: a.code, level: Math.min(2, a.level) as AttackLevel })),
+    activeSkills: safeActive,
+  };
+}
+
+function toLastClashPayload(clash: ClashOutcome | null): Record<string, unknown> {
+  if (!clash) return {};
+  return {
+    p1Code: clash.p1Roll.attackCode.slice(0, 10),
+    p1Name: clash.p1Roll.attackName.slice(0, 60),
+    p1Level: clash.p1Roll.level,
+    p1BaseDice: clash.p1Roll.baseDice.slice(0, 10),
+    p1BonusDice: clash.p1Roll.bonusDice.slice(0, 10),
+    p1RawDamage: Math.max(0, Math.min(500, Math.round(clash.p1Roll.rawDamage))),
+    p1Breakdown: clash.p1Roll.breakdown.slice(0, 240),
+    p1LeftCode: clash.p1Hands.leftCode.slice(0, 10),
+    p1RightCode: clash.p1Hands.rightCode.slice(0, 10),
+    p1DiceValue: Math.max(0, Math.min(500, Math.round(clash.p1Hands.diceValue))),
+    p1Healed: Math.max(0, Math.min(250, Math.round(clash.p1Hands.healedAmount))),
+    p1ShieldGained: 0,
+    p1MitigationPct: 0,
+    p1HpLost: Math.max(0, Math.min(250, Math.round(clash.p1Hands.hpLost))),
+    p1ShieldBlocked: 0,
+    p2Code: clash.p2Roll.attackCode.slice(0, 10),
+    p2Name: clash.p2Roll.attackName.slice(0, 60),
+    p2Level: clash.p2Roll.level,
+    p2BaseDice: clash.p2Roll.baseDice.slice(0, 10),
+    p2BonusDice: clash.p2Roll.bonusDice.slice(0, 10),
+    p2RawDamage: Math.max(0, Math.min(500, Math.round(clash.p2Roll.rawDamage))),
+    p2Breakdown: clash.p2Roll.breakdown.slice(0, 240),
+    p2LeftCode: clash.p2Hands.leftCode.slice(0, 10),
+    p2RightCode: clash.p2Hands.rightCode.slice(0, 10),
+    p2DiceValue: Math.max(0, Math.min(500, Math.round(clash.p2Hands.diceValue))),
+    p2Healed: Math.max(0, Math.min(250, Math.round(clash.p2Hands.healedAmount))),
+    p2ShieldGained: 0,
+    p2MitigationPct: 0,
+    p2HpLost: Math.max(0, Math.min(250, Math.round(clash.p2Hands.hpLost))),
+    p2ShieldBlocked: 0,
+    difference: Math.max(0, Math.min(500, Math.round(clash.difference))),
+    winnerSeat: clash.winnerSeat,
+    isSwordTie: Boolean(clash.isSwordTie),
+    damageDealt: Math.max(0, Math.min(500, Math.round(clash.damageDealt))),
+    shieldBlocked: 0,
+    summary: clash.summary.slice(0, 300),
+  };
+}
+
+function reconstructHandSnapshot(
+  leftCode: string,
+  rightCode: string,
+  diceValue: number,
+  healedAmount: number,
+  hpLost: number,
+): HandClashSnapshot {
+  const leftKind = getAttackSpec(leftCode).handKind;
+  const rightKind = getAttackSpec(rightCode).handKind;
+  const kinds = [leftKind, rightKind];
+  return {
+    leftCode,
+    rightCode,
+    leftKind,
+    rightKind,
+    swordCount: kinds.filter((k) => k === 'sword').length,
+    healCount: kinds.filter((k) => k === 'heal').length,
+    stanceLabel: getHandStanceLabel(leftKind, rightKind),
+    diceValue,
+    healedAmount,
+    damageTakenTotal: hpLost,
+    hpLost,
+  };
+}
+
+export function roomToGameState(room: OnlineRoomData, previous?: GameState | null): GameState {
+  const p1: PlayerState = {
+    id: 'p1',
+    name: room.hostName || 'Player 1',
+    hp: room.p1State.hp,
+    maxHp: room.p1State.maxHp,
+    credits: room.p1State.credits,
+    poison: room.p1State.poison,
+    wins: room.p1State.wins,
+    streak: room.p1State.streak ?? 0,
+    attacks: room.p1State.attacks,
+    activeSkills:
+      Array.isArray(room.p1State.activeSkills) && room.p1State.activeSkills.length > 0
+        ? room.p1State.activeSkills.slice(0, 3)
+        : ['0.0'],
+  };
+  const p2: PlayerState = {
+    id: 'p2',
+    name: room.guestName || 'Waiting for P2...',
+    hp: room.p2State.hp,
+    maxHp: room.p2State.maxHp,
+    credits: room.p2State.credits,
+    poison: room.p2State.poison,
+    wins: room.p2State.wins,
+    streak: room.p2State.streak ?? 0,
+    attacks: room.p2State.attacks,
+    activeSkills:
+      Array.isArray(room.p2State.activeSkills) && room.p2State.activeSkills.length > 0
+        ? room.p2State.activeSkills.slice(0, 3)
+        : ['0.0'],
+  };
+
+  let lastClash: ClashOutcome | null = null;
+  if (room.lastClash && typeof room.lastClash.p1Code === 'string') {
+    const lc = room.lastClash;
+    const p1Left = String(lc.p1LeftCode ?? lc.p1Code ?? '0.0');
+    const p1Right = String(lc.p1RightCode ?? lc.p1Code ?? '0.0');
+    const p2Left = String(lc.p2LeftCode ?? lc.p2Code ?? '0.0');
+    const p2Right = String(lc.p2RightCode ?? lc.p2Code ?? '0.0');
+
+    lastClash = {
+      p1Roll: {
+        actorSeat: 'p1',
+        attackCode: String(lc.p1Code),
+        attackName: String(lc.p1Name ?? ''),
+        level: Math.min(2, Math.max(1, Number(lc.p1Level) || 1)) as AttackLevel,
+        dieSides: 6,
+        baseDice: Array.isArray(lc.p1BaseDice) ? (lc.p1BaseDice as number[]) : [],
+        bonusDice: Array.isArray(lc.p1BonusDice) ? (lc.p1BonusDice as number[]) : [],
+        rerolledDice: [],
+        pairDoubled: false,
+        flatBonus: 0,
+        rawDamage: Number(lc.p1RawDamage ?? 0),
+        totalDamage: Number(lc.p1RawDamage ?? 0),
+        healed: Number(lc.p1Healed ?? 0),
+        poisonApplied: 0,
+        creditsGained: 0,
+        breakdown: String(lc.p1Breakdown ?? ''),
+      },
+      p2Roll: {
+        actorSeat: 'p2',
+        attackCode: String(lc.p2Code ?? '0.0'),
+        attackName: String(lc.p2Name ?? ''),
+        level: Math.min(2, Math.max(1, Number(lc.p2Level) || 1)) as AttackLevel,
+        dieSides: 6,
+        baseDice: Array.isArray(lc.p2BaseDice) ? (lc.p2BaseDice as number[]) : [],
+        bonusDice: Array.isArray(lc.p2BonusDice) ? (lc.p2BonusDice as number[]) : [],
+        rerolledDice: [],
+        pairDoubled: false,
+        flatBonus: 0,
+        rawDamage: Number(lc.p2RawDamage ?? 0),
+        totalDamage: Number(lc.p2RawDamage ?? 0),
+        healed: Number(lc.p2Healed ?? 0),
+        poisonApplied: 0,
+        creditsGained: 0,
+        breakdown: String(lc.p2Breakdown ?? ''),
+      },
+      p1Hands: reconstructHandSnapshot(
+        p1Left,
+        p1Right,
+        Number(lc.p1DiceValue ?? lc.p1RawDamage ?? 0),
+        Number(lc.p1Healed ?? 0),
+        Number(lc.p1HpLost ?? 0),
+      ),
+      p2Hands: reconstructHandSnapshot(
+        p2Left,
+        p2Right,
+        Number(lc.p2DiceValue ?? lc.p2RawDamage ?? 0),
+        Number(lc.p2Healed ?? 0),
+        Number(lc.p2HpLost ?? 0),
+      ),
+      difference: Number(lc.difference ?? 0),
+      winnerSeat: (lc.winnerSeat as SeatId | 'tie') ?? 'tie',
+      isSwordTie: Boolean(lc.isSwordTie),
+      damageDealt: Number(lc.damageDealt ?? 0),
+      streakBonusApplied: 0,
+      modifierBonusApplied: 0,
+      summary: String(lc.summary ?? ''),
+    };
+  }
+
+  const sameShopSession =
+    previous &&
+    previous.roundNumber === room.roundNumber &&
+    previous.turnSeat === room.turnSeat &&
+    (room.phase === 'shop_roll' || room.phase === 'shop_buy');
+
+  const p1Hands = sanitizeHandLoadout(p1.activeSkills, room.selectedHands?.p1);
+  const p2Hands = sanitizeHandLoadout(p2.activeSkills, room.selectedHands?.p2);
+
+  const roundWinner: SeatId | null =
+    room.phase === 'round_over' || room.phase === 'match_over'
+      ? room.winnerSeat === 'none'
+        ? room.p1State.hp <= 0
+          ? 'p2'
+          : 'p1'
+        : room.winnerSeat
+      : null;
+
+  const prevSeatStats = previous?.seatStats ?? {
+    p1: createFreshSeatTelemetry(),
+    p2: createFreshSeatTelemetry(),
+  };
+
+  let nextStats = previous?.stats ?? {
+    totalClashes: 0,
+    tiesCount: 0,
+    biggestRoll: 0,
+    highestStreak: 0,
+  };
+  let nextSeatStats = prevSeatStats;
+
+  const isNewClashSnapshot =
+    lastClash !== null &&
+    (room.phase === 'clash_result' || room.phase === 'round_over' || room.phase === 'match_over') &&
+    (previous?.lastClash?.summary !== lastClash.summary ||
+      previous?.roundNumber !== room.roundNumber ||
+      previous?.turnNumber !== room.turnNumber);
+
+  if (isNewClashSnapshot && lastClash) {
+    nextStats = {
+      totalClashes: nextStats.totalClashes + 1,
+      tiesCount: nextStats.tiesCount + (lastClash.winnerSeat === 'tie' ? 1 : 0),
+      biggestRoll: Math.max(nextStats.biggestRoll, lastClash.p1Roll.rawDamage, lastClash.p2Roll.rawDamage),
+      highestStreak: Math.max(nextStats.highestStreak, p1.streak, p2.streak),
+    };
+    const isKoPhase = room.phase === 'round_over' || room.phase === 'match_over';
+    nextSeatStats = {
+      p1: {
+        ...prevSeatStats.p1,
+        kills: prevSeatStats.p1.kills + (isKoPhase && roundWinner === 'p1' ? 1 : 0),
+        deaths: prevSeatStats.p1.deaths + (isKoPhase && roundWinner === 'p2' ? 1 : 0),
+        clashesWon: prevSeatStats.p1.clashesWon + (lastClash.winnerSeat === 'p1' ? 1 : 0),
+        clashesParried: prevSeatStats.p1.clashesParried + (lastClash.winnerSeat === 'tie' ? 1 : 0),
+        damageDealt: prevSeatStats.p1.damageDealt + (lastClash.winnerSeat === 'p1' ? lastClash.damageDealt : 0),
+        damageBlocked: 0,
+        healed: prevSeatStats.p1.healed + lastClash.p1Hands.healedAmount,
+        biggestRoll: Math.max(prevSeatStats.p1.biggestRoll, lastClash.p1Roll.rawDamage),
+        coinTossWon: room.coinToss?.winnerSeat === 'p1' || prevSeatStats.p1.coinTossWon,
+        skillCounts: {
+          ...prevSeatStats.p1.skillCounts,
+          [lastClash.p1Roll.attackCode]: (prevSeatStats.p1.skillCounts[lastClash.p1Roll.attackCode] ?? 0) + 1,
+        },
+      },
+      p2: {
+        ...prevSeatStats.p2,
+        kills: prevSeatStats.p2.kills + (isKoPhase && roundWinner === 'p2' ? 1 : 0),
+        deaths: prevSeatStats.p2.deaths + (isKoPhase && roundWinner === 'p1' ? 1 : 0),
+        clashesWon: prevSeatStats.p2.clashesWon + (lastClash.winnerSeat === 'p2' ? 1 : 0),
+        clashesParried: prevSeatStats.p2.clashesParried + (lastClash.winnerSeat === 'tie' ? 1 : 0),
+        damageDealt: prevSeatStats.p2.damageDealt + (lastClash.winnerSeat === 'p2' ? lastClash.damageDealt : 0),
+        damageBlocked: 0,
+        healed: prevSeatStats.p2.healed + lastClash.p2Hands.healedAmount,
+        biggestRoll: Math.max(prevSeatStats.p2.biggestRoll, lastClash.p2Roll.rawDamage),
+        coinTossWon: room.coinToss?.winnerSeat === 'p2' || prevSeatStats.p2.coinTossWon,
+        skillCounts: {
+          ...prevSeatStats.p2.skillCounts,
+          [lastClash.p2Roll.attackCode]: (prevSeatStats.p2.skillCounts[lastClash.p2Roll.attackCode] ?? 0) + 1,
+        },
+      },
+    };
+  }
+
+  return {
+    mode: 'online',
+    aiDifficulty: 'tactician',
+    config: room.config,
+    roundNumber: room.roundNumber,
+    turnNumber: room.turnNumber,
+    turnSeat: room.turnSeat,
+    phase: room.phase,
+    coinToss: fromCoinTossPayload(room.coinToss),
+    roundModifier: room.roundModifier ?? 'standard',
+    players: { p1, p2 },
+    shopCompleted: room.shopCompleted ?? { p1: false, p2: false },
+    shopSpins: room.shopSpins ?? [],
+    shopOffers: room.shopOffers ?? [],
+    purchasedOffersThisTurn: sameShopSession ? previous.purchasedOffersThisTurn : [],
+    selectedAttacks: room.selectedAttacks ?? { p1: p1Hands.left, p2: p2Hands.left },
+    selectedHands: { p1: p1Hands, p2: p2Hands },
+    readyForClash: room.readyForClash ?? { p1: false, p2: false },
+    lastClash,
+    lastActionSummary: room.lastActionSummary,
+    roundWinner,
+    matchWinner: room.winnerSeat === 'none' ? null : room.winnerSeat,
+    stats: nextStats,
+    seatStats: nextSeatStats,
+    log: previous?.log ?? [],
+  };
+}
+
+export async function createOnlineRoom(
+  rawConfig: Partial<MatchConfig>,
+  displayName: string,
+): Promise<{ code: string; seat: SeatId }> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sign in with Google to create an online room.');
+
+  const config = sanitizeMatchConfig(rawConfig);
+  const hostName = displayName.trim().slice(0, 40) || 'Player 1';
+  const initial = createInitialMatch(config, 'online', hostName, '');
+
+  let code = generateRoomCode();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const existingSnap = await getDoc(doc(db, 'rooms', code)).catch(() => null);
+    if (!existingSnap || !existingSnap.exists()) break;
+    code = generateRoomCode();
+  }
+
+  const path = `rooms/${code}`;
+  try {
+    await setDoc(doc(db, 'rooms', code), {
+      code,
+      hostUid: user.uid,
+      hostName,
+      guestUid: '',
+      guestName: '',
+      status: 'waiting',
+      winnerSeat: 'none',
+      turnSeat: initial.turnSeat,
+      phase: initial.phase,
+      coinToss: toCoinTossPayload(initial.coinToss),
+      roundModifier: initial.roundModifier,
+      roundNumber: initial.roundNumber,
+      turnNumber: initial.turnNumber,
+      config: initial.config,
+      p1State: toPlayerPayload(initial.players.p1),
+      p2State: toPlayerPayload(initial.players.p2),
+      shopCompleted: { p1: false, p2: false },
+      shopSpins: [],
+      shopOffers: [],
+      selectedAttacks: { p1: '0.0', p2: '0.0' },
+      selectedHands: initial.selectedHands,
+      readyForClash: { p1: false, p2: false },
+      lastActionSummary: `Room ${code} created. Share the code for Player 2 to join!`,
+      lastClash: {},
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { code, seat: 'p1' };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function joinOnlineRoom(
+  rawCode: string,
+  displayName: string,
+): Promise<{ code: string; seat: SeatId }> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sign in with Google to join an online room.');
+
+  const code = normalizeRoomCode(rawCode);
+  if (!isValidRoomCode(code)) {
+    throw new Error('Room code must be 6 letters or numbers (for example: K7M9XP).');
+  }
+
+  const path = `rooms/${code}`;
+  const roomRef = doc(db, 'rooms', code);
+
+  let snap;
+  try {
+    snap = await getDoc(roomRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!snap.exists()) {
+    throw new Error(`Room "${code}" was not found. Double-check the code with the host.`);
+  }
+
+  const data = snap.data() as OnlineRoomData;
+
+  if (data.hostUid === user.uid) return { code, seat: 'p1' };
+  if (data.guestUid === user.uid) return { code, seat: 'p2' };
+  if (data.status !== 'waiting' || data.guestUid !== '') {
+    throw new Error(`Room "${code}" is already full or finished.`);
+  }
+
+  const guestName = displayName.trim().slice(0, 40) || 'Player 2';
+  try {
+    await updateDoc(roomRef, {
+      guestUid: user.uid,
+      guestName,
+      status: 'playing',
+      updatedAt: serverTimestamp(),
+    });
+    return { code, seat: 'p2' };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeToRoom(
+  code: string,
+  onUpdate: (room: OnlineRoomData) => void,
+  onMissing: () => void,
+  onError: (err: Error) => void,
+): () => void {
+  const path = `rooms/${code}`;
+  return onSnapshot(
+    doc(db, 'rooms', code),
+    (snap) => {
+      if (!snap.exists()) {
+        onMissing();
+        return;
+      }
+      onUpdate(snap.data() as OnlineRoomData);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    },
+  );
+}
+
+export async function pushRoomGameState(code: string, nextState: GameState): Promise<void> {
+  const path = `rooms/${code}`;
+  const isFinished = nextState.phase === 'match_over' && nextState.matchWinner !== null;
+  try {
+    await updateDoc(doc(db, 'rooms', code), {
+      status: isFinished ? 'finished' : 'playing',
+      winnerSeat: nextState.matchWinner ?? 'none',
+      turnSeat: nextState.turnSeat,
+      phase: nextState.phase,
+      coinToss: toCoinTossPayload(nextState.coinToss),
+      roundModifier: nextState.roundModifier,
+      roundNumber: Math.max(1, Math.min(99, nextState.roundNumber)),
+      turnNumber: Math.max(1, Math.min(999, nextState.turnNumber)),
+      p1State: toPlayerPayload(nextState.players.p1),
+      p2State: toPlayerPayload(nextState.players.p2),
+      shopCompleted: nextState.shopCompleted,
+      shopSpins: nextState.shopSpins.slice(0, 6),
+      shopOffers: nextState.shopOffers.slice(0, 3),
+      selectedAttacks: nextState.selectedAttacks,
+      selectedHands: nextState.selectedHands,
+      readyForClash: nextState.readyForClash,
+      lastActionSummary: nextState.lastActionSummary.slice(0, 300),
+      lastClash: toLastClashPayload(nextState.lastClash),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function forfeitOnlineRoom(code: string, forfeitingSeat: SeatId): Promise<void> {
+  const path = `rooms/${code}`;
+  const winnerSeat: SeatId = forfeitingSeat === 'p1' ? 'p2' : 'p1';
+  try {
+    await updateDoc(doc(db, 'rooms', code), {
+      status: 'finished',
+      winnerSeat,
+      phase: 'match_over',
+      lastActionSummary: `${forfeitingSeat === 'p1' ? 'Player 1' : 'Player 2'} forfeited the online match.`,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function cancelWaitingRoom(code: string): Promise<void> {
+  const path = `rooms/${code}`;
+  try {
+    await deleteDoc(doc(db, 'rooms', code));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
