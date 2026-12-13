@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Dices, ShieldAlert, Sparkles } from 'lucide-react';
-import { getSkillRollInfo } from '../game/engine';
+import { getDieMaxForSlot, getSkillRollInfo } from '../game/engine';
 import { ClashOutcome, DiceRollOutcome, GameState, HandClashSnapshot, HandItemKind, SeatId } from '../game/types';
 import { soundFx } from '../utils/sound';
 
@@ -47,6 +47,7 @@ interface FloatingLabel {
 }
 
 // Stage 2 timing after BOTH players have locked in their dice rolls:
+const DIE_REVEAL_STEP_MS = 220; // Stagger multi-dice lock-in (1st -> 2nd -> 3rd)
 const POST_ROLL_HOLD_MS = 1000; // Wait 1 full second after both rolled so both see final numbers
 const WINDUP_START_MS = 1000;
 const THROW_START_MS = 1220;
@@ -478,27 +479,61 @@ function drawMultiDiceTray(
   ctx: CanvasRenderingContext2D,
   centerX: number,
   centerY: number,
-  diceCount: number,
+  dieMaxes: number[],
+  dicePoolLabel: string,
   roll: DiceRollOutcome | null,
   isSpinning: boolean,
   isActiveSeat: boolean,
   highlight: 'win' | 'lose' | 'tie' | 'neutral',
   globalTime: number,
+  revealElapsedMs: number | null,
 ) {
-  const baseCount = Math.max(1, diceCount);
-  const diceValues: Array<{ label: string; isBonus: boolean }> = [];
+  const safeMaxes = dieMaxes.length > 0 ? dieMaxes : [6];
+  const tick = Math.floor(globalTime / 55);
+  const diceValues: Array<{
+    label: string;
+    capTag: string;
+    isBonus: boolean;
+    slotState: 'waiting' | 'spinning' | 'locked' | 'bonus';
+  }> = [];
+
+  let allSlotsRevealed = Boolean(roll);
 
   if (roll) {
-    for (const d of roll.baseDice) diceValues.push({ label: String(d), isBonus: false });
-    for (const b of roll.bonusDice) diceValues.push({ label: `+${b}`, isBonus: true });
-  } else {
-    const tick = Math.floor(globalTime / 55);
-    for (let i = 0; i < baseCount; i++) {
+    roll.baseDice.forEach((d, idx) => {
+      const slotMax = safeMaxes[idx] ?? getDieMaxForSlot(idx);
+      const revealed = revealElapsedMs === null || revealElapsedMs >= idx * DIE_REVEAL_STEP_MS;
+      if (!revealed) allSlotsRevealed = false;
       diceValues.push({
-        label: isSpinning ? String(((tick + i * 2) % 6) + 1) : '?',
+        label: revealed ? String(d) : String(((tick + idx * 2) % slotMax) + 1),
+        capTag: `1–${slotMax}`,
         isBonus: false,
+        slotState: revealed ? 'locked' : 'spinning',
       });
-    }
+    });
+    const baseLen = roll.baseDice.length;
+    const bonusMax = baseLen === 1 ? 6 : getDieMaxForSlot(baseLen);
+    roll.bonusDice.forEach((b, bIdx) => {
+      const slotIdx = baseLen + bIdx;
+      const revealed = revealElapsedMs === null || revealElapsedMs >= slotIdx * DIE_REVEAL_STEP_MS;
+      if (!revealed) allSlotsRevealed = false;
+      diceValues.push({
+        label: revealed ? `+${b}` : `+${((tick + slotIdx * 2) % bonusMax) + 1}`,
+        capTag: `1–${bonusMax}`,
+        isBonus: true,
+        slotState: revealed ? 'bonus' : 'spinning',
+      });
+    });
+  } else {
+    allSlotsRevealed = false;
+    safeMaxes.forEach((slotMax, idx) => {
+      diceValues.push({
+        label: isSpinning ? String(((tick + idx * 2) % slotMax) + 1) : '?',
+        capTag: `1–${slotMax}`,
+        isBonus: false,
+        slotState: isSpinning ? 'spinning' : 'waiting',
+      });
+    });
   }
 
   const slotSize = diceValues.length >= 4 ? 42 : 48;
@@ -508,14 +543,16 @@ function drawMultiDiceTray(
 
   diceValues.forEach((d, idx) => {
     const sx = startX + idx * (slotSize + gap);
-    const slotState = isSpinning
-      ? 'spinning'
-      : roll
-      ? d.isBonus
-        ? 'bonus'
-        : 'locked'
-      : 'waiting';
-    drawSingleDieSlot(ctx, sx, centerY, slotSize, d.label, slotState, highlight, globalTime);
+    drawSingleDieSlot(ctx, sx, centerY, slotSize, d.label, d.slotState, highlight, globalTime);
+
+    // Compact stepped range label directly beneath each die (e.g. 1–6, 1–5, 1–4)
+    ctx.save();
+    ctx.font = '800 10px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = d.isBonus ? '#B45309' : d.slotState === 'waiting' ? '#64748B' : '#334155';
+    ctx.fillText(d.capTag, sx, centerY + slotSize / 2 + 5);
+    ctx.restore();
   });
 
   // Total badge right above the individual dice slots
@@ -523,7 +560,7 @@ function drawMultiDiceTray(
   ctx.font = '900 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
-  if (roll) {
+  if (roll && allSlotsRevealed) {
     ctx.fillStyle =
       highlight === 'win'
         ? '#B45309'
@@ -535,13 +572,13 @@ function drawMultiDiceTray(
     if (roll.pairDoubled) extras.push('Pair!');
     const extraTxt = extras.length > 0 ? ` (${extras.join(' ')})` : '';
     ctx.fillText(`TOTAL: ${roll.rawDamage}${extraTxt}`, centerX, centerY - slotSize / 2 - 8);
-  } else if (isSpinning) {
+  } else if (isSpinning || (roll && !allSlotsRevealed)) {
     ctx.fillStyle = '#D97706';
-    ctx.fillText(`ROLLING ${baseCount}D6...`, centerX, centerY - slotSize / 2 - 8);
+    ctx.fillText(`ROLLING ${dicePoolLabel}...`, centerX, centerY - slotSize / 2 - 8);
   } else {
     ctx.fillStyle = isActiveSeat ? '#B45309' : '#64748B';
     ctx.fillText(
-      isActiveSeat ? `YOUR ROLL (${baseCount}D6)` : `WAITING (${baseCount}D6)`,
+      isActiveSeat ? `YOUR ROLL (${dicePoolLabel})` : `WAITING (${dicePoolLabel})`,
       centerX,
       centerY - slotSize / 2 - 8,
     );
@@ -599,6 +636,8 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
   };
 
   const attackStartedAtRef = useRef<number | null>(null);
+  const p1RevealStartedAtRef = useRef<number | null>(null);
+  const p2RevealStartedAtRef = useRef<number | null>(null);
   const sparksRef = useRef<Spark[]>([]);
   const ringsRef = useRef<ShockwaveRing[]>([]);
   const floatLabelsRef = useRef<FloatingLabel[]>([]);
@@ -774,8 +813,35 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       const centerX = Math.round(width * 0.5);
       const flightY = groundY - 126;
 
-      // Latch attack timeline once BOTH rolls exist and clashOutcome is finalized
-      if (clash && roll1 && roll2 && attackStartedAtRef.current === null) {
+      // Track per-seat stepped die reveal timestamps when rolls lock in
+      if (roll1 && p1RevealStartedAtRef.current === null) {
+        p1RevealStartedAtRef.current = now;
+      } else if (!roll1) {
+        p1RevealStartedAtRef.current = null;
+      }
+      if (roll2 && p2RevealStartedAtRef.current === null) {
+        p2RevealStartedAtRef.current = now;
+      } else if (!roll2) {
+        p2RevealStartedAtRef.current = null;
+      }
+
+      const p1RevealElapsed =
+        p1RevealStartedAtRef.current !== null ? now - p1RevealStartedAtRef.current : null;
+      const p2RevealElapsed =
+        p2RevealStartedAtRef.current !== null ? now - p2RevealStartedAtRef.current : null;
+
+      const p1RevealDuration = roll1
+        ? Math.max(0, (roll1.baseDice.length + roll1.bonusDice.length - 1) * DIE_REVEAL_STEP_MS)
+        : 0;
+      const p2RevealDuration = roll2
+        ? Math.max(0, (roll2.baseDice.length + roll2.bonusDice.length - 1) * DIE_REVEAL_STEP_MS)
+        : 0;
+
+      const p1Revealed = Boolean(roll1 && p1RevealElapsed !== null && p1RevealElapsed >= p1RevealDuration);
+      const p2Revealed = Boolean(roll2 && p2RevealElapsed !== null && p2RevealElapsed >= p2RevealDuration);
+
+      // Latch attack timeline once BOTH rolls exist and finish their stepped die lock-in
+      if (clash && p1Revealed && p2Revealed && attackStartedAtRef.current === null) {
         attackStartedAtRef.current = now;
       }
 
@@ -1030,25 +1096,29 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       drawMultiDiceTray(
         ctx,
         p1Geom.headX,
-        p1Geom.headY - 96,
-        info1.diceCount,
+        p1Geom.headY - 102,
+        info1.dieMaxes,
+        info1.dicePoolLabel,
         roll1,
         activeSpinSeat === 'p1',
         gs.phase === 'clash_roll' && gs.clashRollSeat === 'p1',
         p1Highlight,
         now,
+        p1RevealElapsed,
       );
 
       drawMultiDiceTray(
         ctx,
         p2Geom.headX,
-        p2Geom.headY - 96,
-        info2.diceCount,
+        p2Geom.headY - 102,
+        info2.dieMaxes,
+        info2.dicePoolLabel,
         roll2,
         activeSpinSeat === 'p2',
         gs.phase === 'clash_roll' && gs.clashRollSeat === 'p2',
         p2Highlight,
         now,
+        p2RevealElapsed,
       );
 
       // Flying Swords & Impact Physics (Stage 2)
@@ -1353,7 +1423,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
           ) : (
             <div className="font-display text-sm sm:text-base font-extrabold text-slate-900 mt-0.5">
               {activeSeat === 'p1' ? 'Turn 1/2: ' : 'Turn 2/2: '}
-              {activePlayerName} rolls {activeInfo.diceCount}D6 ({activeInfo.code} {activeInfo.name})
+              {activePlayerName} rolls {activeInfo.dicePoolLabel} ({activeInfo.code} {activeInfo.name})
             </div>
           )}
         </div>
@@ -1365,14 +1435,14 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
             className="rounded-lg border border-slate-300 bg-white/95 px-3 py-1.5 text-slate-800 shadow-xs"
           >
             <strong>{gameState.players.p1.name}:</strong>{' '}
-            {p1Roll ? p1Roll.breakdown : `Pending (${p1Info.diceCount}D6)`}
+            {p1Roll ? p1Roll.breakdown : `Pending (${p1Info.dicePoolLabel})`}
           </div>
           <div
             data-testid="p2-rolled-dice"
             className="rounded-lg border border-slate-300 bg-white/95 px-3 py-1.5 text-slate-800 shadow-xs"
           >
             <strong>{gameState.players.p2.name}:</strong>{' '}
-            {p2Roll ? p2Roll.breakdown : `Pending (${p2Info.diceCount}D6)`}
+            {p2Roll ? p2Roll.breakdown : `Pending (${p2Info.dicePoolLabel})`}
           </div>
         </div>
 
@@ -1389,8 +1459,8 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
               >
                 <Dices className="w-5 h-5" aria-hidden="true" />
                 {spinningSeat === activeSeat
-                  ? `Rolling ${activeInfo.diceCount}D6...`
-                  : `Roll ${activePlayerName}'s ${activeInfo.diceCount}D6!`}
+                  ? `Rolling ${activeInfo.dicePoolLabel}...`
+                  : `Roll ${activePlayerName}'s ${activeInfo.dicePoolLabel}!`}
               </button>
             ) : (
               <div
@@ -1399,8 +1469,8 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
               >
                 <ShieldAlert className="w-4 h-4 text-amber-400" aria-hidden="true" />
                 {isAiWaitingP2
-                  ? `${gameState.players.p2.name} is rolling ${p2Info.diceCount}D6...`
-                  : `Waiting for ${activePlayerName} to roll (${activeInfo.diceCount}D6)...`}
+                  ? `${gameState.players.p2.name} is rolling ${p2Info.dicePoolLabel}...`
+                  : `Waiting for ${activePlayerName} to roll (${activeInfo.dicePoolLabel})...`}
               </div>
             )}
           </div>

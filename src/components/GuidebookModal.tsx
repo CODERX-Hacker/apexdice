@@ -87,14 +87,16 @@ export const GuidebookModal: React.FC<GuidebookModalProps> = ({ open, onClose })
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="rounded-xl bg-amber-50/60 border border-amber-300 p-4 space-y-2">
                   <h3 className="font-display text-base font-bold text-amber-800">
-                    1. 3D Cricket Coin Flip &amp; Fair D6 Shop
+                    1. 3D Cricket Coin Flip &amp; Stepped Dice Shop
                   </h3>
                   <p>
                     Every match opens with a <strong>3D Orbit Coin Flip</strong> to decide first
                     advantage. Then spin the <strong>Triangular Die</strong> 6 times in the Shop to
                     reveal 3 decimal skills (<span className="font-mono font-bold">1.1–4.5</span>).
-                    Every player uses fair standard <strong>D6 dice</strong>, and skills upgrade up
-                    to <strong>Max Lv.2</strong>.
+                    Multi-dice skills use stepped max caps:{' '}
+                    <strong>1D rolls 1–6</strong>, <strong>2D rolls 1–6 &amp; 1–5</strong>, and{' '}
+                    <strong>3D rolls 1–6, 1–5 &amp; 1–4</strong> (skills upgrade up to{' '}
+                    <strong>Max Lv.2</strong>).
                   </p>
                 </div>
 
@@ -141,7 +143,9 @@ export const GuidebookModal: React.FC<GuidebookModalProps> = ({ open, onClose })
                   <strong className="text-slate-900">{STARTER_ATTACK.name}</strong> — Always
                   available starter skill ({STARTER_ATTACK.levels[0].formulaLabel})
                 </div>
-                <span className="font-mono font-bold text-emerald-700">Fair Standard D6</span>
+                <span className="font-mono font-bold text-emerald-700">
+                  Stepped Dice · 1D(6) · 2D(6·5) · 3D(6·5·4)
+                </span>
               </div>
             </div>
           )}

@@ -5,6 +5,7 @@ import {
   Crown,
   ExternalLink,
   GraduationCap,
+  KeyRound,
   LogIn,
   Megaphone,
   Shield,
@@ -31,6 +32,7 @@ interface TitleScreenProps {
   onDismissAuthError?: () => void;
   onChangeAiDifficulty: (diff: AiDifficulty) => void;
   onGuestLogin: () => Promise<void>;
+  onOpenGuestAuth: (mode?: 'register' | 'login') => void;
   onGoogleLogin: () => Promise<void>;
   onOpenProfile: (tab?: 'overview' | 'leaderboard') => void;
   onStartAi: () => void;
@@ -55,6 +57,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onDismissAuthError,
   onChangeAiDifficulty,
   onGuestLogin,
+  onOpenGuestAuth,
   onGoogleLogin,
   onOpenProfile,
   onStartAi,
@@ -201,18 +204,28 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="text-xs text-[#C9D3CE]">
-                  Track your <strong className="text-[#F6F1E5]">K/D, MMR &amp; Badges</strong>:
+                  Track your <strong className="text-[#F6F1E5]">K/D, MMR &amp; Online Rooms</strong>:
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={authBusy}
                     data-testid="title-guest-login-btn"
-                    onClick={() => void onGuestLogin()}
+                    onClick={() => onOpenGuestAuth('register')}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#13110C] font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    Play as Guest
+                    <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    Guest Login
+                  </button>
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    data-testid="title-quick-guest-btn"
+                    onClick={() => void onGuestLogin()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A3530] hover:bg-[#234740] border border-[#F1ECE1]/15 text-xs font-semibold text-[#F6F1E5] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <UserCheck className="w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                    Quick Guest
                   </button>
                   <button
                     type="button"
@@ -222,7 +235,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A3530] hover:bg-[#234740] border border-[#F1ECE1]/15 text-xs font-semibold text-[#F6F1E5] transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    {authBusy ? 'Signing in...' : 'Google Sign-In'}
+                    {authBusy ? 'Signing in...' : 'Google'}
                   </button>
                 </div>
               </div>

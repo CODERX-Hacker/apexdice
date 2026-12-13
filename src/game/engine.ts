@@ -749,7 +749,30 @@ export function selectPlayerAttack(state: GameState, seat: SeatId, code: string)
 }
 
 /**
- * Fair standard D6 dice resolver.
+ * Stepped multi-dice max cap per roll slot:
+ * - 1st die (index 0): max 6 (1–6)
+ * - 2nd die (index 1): max 5 (1–5)
+ * - 3rd die (index 2): max 4 (1–4)
+ * - Further slots step down by 1 (minimum 2).
+ */
+export function getDieMaxForSlot(dieIndex: number): number {
+  const safeIndex = Math.max(0, Math.floor(dieIndex));
+  return Math.max(2, 6 - safeIndex);
+}
+
+export function getDiceMaxCaps(diceCount: number): number[] {
+  const count = Math.max(1, Math.floor(diceCount));
+  return Array.from({ length: count }, (_, idx) => getDieMaxForSlot(idx));
+}
+
+export function formatDicePoolLabel(diceCount: number): string {
+  const caps = getDiceMaxCaps(diceCount);
+  if (caps.length === 1) return `1D${caps[0]}`;
+  return `${caps.length}D (${caps.join('·')})`;
+}
+
+/**
+ * Stepped fair combat dice resolver (1D: 1–6, 2D: 1–6 & 1–5, 3D: 1–6, 1–5 & 1–4).
  */
 export function resolveAttackRoll(
   actorSeat: SeatId,
@@ -762,10 +785,11 @@ export function resolveAttackRoll(
   const safeLevel = Math.max(1, Math.min(MAX_ATTACK_LEVEL, level)) as AttackLevel;
   const lvSpec = spec.levels[safeLevel - 1];
   const dieSides = 6 as const;
+  const dieMaxes = getDiceMaxCaps(lvSpec.diceCount);
 
   const baseDice: number[] = [];
   for (let i = 0; i < lvSpec.diceCount; i++) {
-    baseDice.push(rollDie(dieSides, rng));
+    baseDice.push(rollDie(dieMaxes[i], rng));
   }
 
   const rerolledDice: Array<{ from: number; to: number }> = [];
@@ -774,7 +798,7 @@ export function resolveAttackRoll(
     for (let i = 0; i < baseDice.length; i++) {
       if (baseDice[i] <= lvSpec.respinOnLow) {
         const prev = baseDice[i];
-        const next = rollDie(dieSides, rng);
+        const next = rollDie(dieMaxes[i], rng);
         const kept = Math.max(prev, next);
         rerolledDice.push({ from: prev, to: kept });
         baseDice[i] = kept;
@@ -788,7 +812,7 @@ export function resolveAttackRoll(
       if (baseDice[i] < baseDice[minIdx]) minIdx = i;
     }
     const prev = baseDice[minIdx];
-    const next = rollDie(dieSides, rng);
+    const next = rollDie(dieMaxes[minIdx], rng);
     const kept = Math.max(prev, next);
     rerolledDice.push({ from: prev, to: kept });
     baseDice[minIdx] = kept;
@@ -798,7 +822,8 @@ export function resolveAttackRoll(
   if (lvSpec.respinOnMax) {
     const triggered = baseDice.some((v) => v >= lvSpec.respinOnMax!);
     if (triggered) {
-      bonusDice.push(rollDie(dieSides, rng));
+      const bonusSides = lvSpec.diceCount === 1 ? 6 : getDieMaxForSlot(lvSpec.diceCount);
+      bonusDice.push(rollDie(bonusSides, rng));
     }
   }
 
@@ -838,7 +863,8 @@ export function resolveAttackRoll(
     }
   }
 
-  const parts: string[] = [`D6[${baseDice.join('+')}]`];
+  const poolTag = dieMaxes.length === 1 ? 'D6' : `D(${dieMaxes.join(',')})`;
+  const parts: string[] = [`${poolTag}[${baseDice.join('+')}]`];
   if (pairDoubled) parts.push(`+${pairBonusDamage} Pair`);
   if (bonusDice.length > 0) parts.push(`+ Re-spin [${bonusDice.join('+')}]`);
   if (totalFlat > 0) parts.push(`+ ${totalFlat}`);
@@ -870,6 +896,8 @@ export interface SkillRollInfo {
   level: AttackLevel;
   diceCount: number;
   dieSides: 6;
+  dieMaxes: number[];
+  dicePoolLabel: string;
   flatBonus: number;
   formulaLabel: string;
   handKind: HandItemKind;
@@ -893,6 +921,8 @@ export function getSkillRollInfo(state: GameState, seat: SeatId): SkillRollInfo 
     level: safeLevel,
     diceCount: lvSpec.diceCount,
     dieSides: lvSpec.dieSides,
+    dieMaxes: getDiceMaxCaps(lvSpec.diceCount),
+    dicePoolLabel: formatDicePoolLabel(lvSpec.diceCount),
     flatBonus: lvSpec.flatBonus,
     formulaLabel: lvSpec.formulaLabel,
     handKind: spec.handKind,

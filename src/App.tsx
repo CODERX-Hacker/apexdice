@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { auth } from './firebase';
 import { DEFAULT_MATCH_CONFIG, getRoundModifier } from './game/catalog';
+import { GuestSessionState } from './game/guestAuth';
 import {
   AppliedMatchResult,
   ArenaGlobalConfig,
@@ -43,11 +44,15 @@ import {
   fetchArenaLeaderboard,
   fetchRecentMatches,
   formatGoogleAuthError,
+  getActiveGuestSession,
   getOrCreateLocalGuestProfile,
   isLocalGuestSessionActive,
   isRedirectInitiatedError,
+  loadCloudGuestProfile,
   loadOrCreateCloudProfile,
+  loginGuestWithPassword,
   recordMatchOutcomeToProfile,
+  registerGuestWithPassword,
   resolveGoogleRedirectResult,
   signInAsGuest,
   signInWithGoogleAccount,
@@ -87,6 +92,7 @@ import {
 } from './game/types';
 import {
   cancelWaitingRoom,
+  commitOnlineLockReady,
   forfeitOnlineRoom,
   formatRoomServiceError,
   normalizeRoomCode,
@@ -107,6 +113,7 @@ import { CustomMatchModal } from './components/CustomMatchModal';
 import { OnlineRoomModal, WaitingLobbyBanner } from './components/OnlineRoomModal';
 import { ProfileModal } from './components/ProfileModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
+import { GuestAuthModal } from './components/GuestAuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 function ApexDiceApp() {
@@ -123,6 +130,8 @@ function ApexDiceApp() {
   const [onlineOpen, setOnlineOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [guestAuthOpen, setGuestAuthOpen] = useState(false);
+  const [guestAuthMode, setGuestAuthMode] = useState<'register' | 'login'>('register');
   const [profileTab, setProfileTab] = useState<'overview' | 'leaderboard'>('overview');
   const [logOpen, setLogOpen] = useState(false);
   const [initialRoomCode, setInitialRoomCode] = useState('');
@@ -140,6 +149,9 @@ function ApexDiceApp() {
 
   // Firebase Auth, Guest Session, Career Profile, K/D, Global Config & Admin
   const [user, setUser] = useState<User | null>(null);
+  const [guestSession, setGuestSession] = useState<GuestSessionState | null>(() =>
+    getActiveGuestSession(),
+  );
   const [authLoading, setAuthLoading] = useState(true);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -183,10 +195,10 @@ function ApexDiceApp() {
 
   // Sync live player presence heartbeat for Admin Panel
   useEffect(() => {
-    if (!profile || !user) return;
+    if (!profile || (!user && !guestSession)) return;
     const modeLabel = screen === 'playing' ? gameState.mode : 'lobby';
     void updateProfilePresence(profile, user, modeLabel);
-  }, [gameState.mode, profile, screen, user]);
+  }, [gameState.mode, guestSession, profile, screen, user]);
 
   const hydrateCareerData = useCallback(async (nextUser: User | null, loadedProfile: PlayerProfile | null) => {
     if (loadedProfile) {
@@ -209,6 +221,7 @@ function ApexDiceApp() {
       setAuthLoading(false);
 
       if (nextUser) {
+        setGuestSession(null);
         setAnonymousAuthNotice(false);
         // If Firebase restored or linked a Google user without top-level email hydrated yet, reload cleanly.
         if (!nextUser.isAnonymous && (!nextUser.email || !nextUser.emailVerified)) {
@@ -227,14 +240,35 @@ function ApexDiceApp() {
           .catch(() => {
             void hydrateCareerData(null, null);
           });
-      } else if (isLocalGuestSessionActive()) {
-        const localGuest = getOrCreateLocalGuestProfile();
-        setAnonymousAuthNotice(true);
-        setProfile(localGuest);
-        void hydrateCareerData(null, localGuest);
       } else {
-        setProfile(null);
-        void hydrateCareerData(null, null);
+        const activeGuest = getActiveGuestSession();
+        if (activeGuest) {
+          setGuestSession(activeGuest);
+          setAnonymousAuthNotice(false);
+          void loadCloudGuestProfile(activeGuest)
+            .then((cloudGuest) => {
+              if (cloudGuest) {
+                setProfile(cloudGuest);
+                return hydrateCareerData(null, cloudGuest);
+              }
+              setGuestSession(null);
+              setProfile(null);
+              return hydrateCareerData(null, null);
+            })
+            .catch(() => {
+              void hydrateCareerData(null, null);
+            });
+        } else if (isLocalGuestSessionActive()) {
+          const localGuest = getOrCreateLocalGuestProfile();
+          setGuestSession(null);
+          setAnonymousAuthNotice(true);
+          setProfile(localGuest);
+          void hydrateCareerData(null, localGuest);
+        } else {
+          setGuestSession(null);
+          setProfile(null);
+          void hydrateCareerData(null, null);
+        }
       }
     });
     return unsub;
@@ -247,6 +281,7 @@ function ApexDiceApp() {
       .then((redirectProfile) => {
         if (redirectProfile) {
           setAuthError('');
+          setGuestSession(null);
           setAnonymousAuthNotice(false);
           setProfile(redirectProfile);
           return hydrateCareerData(auth.currentUser, redirectProfile);
@@ -263,6 +298,7 @@ function ApexDiceApp() {
     setAuthError('');
     try {
       const res = await signInAsGuest();
+      setGuestSession(res.guestSession);
       setAnonymousAuthNotice(res.anonymousAuthDisabled);
       setProfile(res.profile);
       await hydrateCareerData(auth.currentUser, res.profile);
@@ -273,11 +309,46 @@ function ApexDiceApp() {
     }
   }, [hydrateCareerData]);
 
+  const handleRegisterGuest = useCallback(
+    async (username: string, password: string) => {
+      setAuthBusy(true);
+      setAuthError('');
+      try {
+        const res = await registerGuestWithPassword(username, password, profile);
+        setGuestSession(res.guestSession);
+        setAnonymousAuthNotice(false);
+        setProfile(res.profile);
+        await hydrateCareerData(auth.currentUser, res.profile);
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [hydrateCareerData, profile],
+  );
+
+  const handleLoginGuest = useCallback(
+    async (username: string, password: string) => {
+      setAuthBusy(true);
+      setAuthError('');
+      try {
+        const res = await loginGuestWithPassword(username, password);
+        setGuestSession(res.guestSession);
+        setAnonymousAuthNotice(false);
+        setProfile(res.profile);
+        await hydrateCareerData(auth.currentUser, res.profile);
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [hydrateCareerData],
+  );
+
   const handleGoogleLogin = useCallback(async () => {
     setAuthBusy(true);
     setAuthError('');
     try {
       const loaded = await signInWithGoogleAccount(profile);
+      setGuestSession(null);
       setAnonymousAuthNotice(false);
       setProfile(loaded);
       await hydrateCareerData(auth.currentUser, loaded);
@@ -295,6 +366,7 @@ function ApexDiceApp() {
     setAuthError('');
     try {
       const upgraded = await upgradeGuestToGoogle(profile);
+      setGuestSession(null);
       setAnonymousAuthNotice(false);
       setProfile(upgraded);
       await hydrateCareerData(auth.currentUser, upgraded);
@@ -313,6 +385,7 @@ function ApexDiceApp() {
     setAuthError('');
     try {
       await signOutAccount();
+      setGuestSession(null);
       setAnonymousAuthNotice(false);
       setProfile(null);
       await hydrateCareerData(null, null);
@@ -362,9 +435,9 @@ function ApexDiceApp() {
 
   useEffect(() => () => clearTimers(), [clearTimers]);
 
-  // Real-time Firestore Room subscription
+  // Real-time Firestore Room subscription (open to Google, Guest Accounts, and Instant Guests)
   useEffect(() => {
-    if (!activeRoomCode || !user) return;
+    if (!activeRoomCode) return;
     const unsub = subscribeToRoom(
       activeRoomCode,
       (roomData) => {
@@ -411,7 +484,7 @@ function ApexDiceApp() {
       },
     );
     return unsub;
-  }, [activeRoomCode, user]);
+  }, [activeRoomCode]);
 
   const commitState = useCallback(
     (next: GameState, deferGameOverForClash = false) => {
@@ -733,6 +806,17 @@ function ApexDiceApp() {
       const isVsAi = gameState.mode === 'ai' || gameState.mode === 'demo';
       soundFx.playCoinBuy();
 
+      if (gameState.mode === 'online' && activeRoomCode) {
+        const next = lockPlayerReady(gameState, seat, gameState.selectedAttacks[seat]);
+        setGameState(next);
+        void commitOnlineLockReady(activeRoomCode, seat, gameState.selectedAttacks[seat]).catch(
+          (err) => {
+            setOnlineNotice(formatRoomServiceError(err));
+          },
+        );
+        return;
+      }
+
       let next = gameState;
       if (isVsAi) {
         const aiCode = chooseAiAttack(next, 'p2');
@@ -744,7 +828,7 @@ function ApexDiceApp() {
 
       commitState(next);
     },
-    [activeClashOverlay, canInteractP1, canInteractP2, commitState, gameState, screen],
+    [activeClashOverlay, activeRoomCode, canInteractP1, canInteractP2, commitState, gameState, screen],
   );
 
   const handleNextClash = useCallback(() => {
@@ -767,7 +851,15 @@ function ApexDiceApp() {
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (showStickmanArena) return;
 
-      if (screen === 'title' && !guideOpen && !customOpen && !onlineOpen && !profileOpen && !adminOpen) {
+      if (
+        screen === 'title' &&
+        !guideOpen &&
+        !customOpen &&
+        !onlineOpen &&
+        !profileOpen &&
+        !adminOpen &&
+        !guestAuthOpen
+      ) {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           startMatch('ai');
@@ -781,7 +873,8 @@ function ApexDiceApp() {
         e.preventDefault();
         setMuted(soundFx.toggleMute());
       } else if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
-        if (guideOpen) setGuideOpen(false);
+        if (guestAuthOpen) setGuestAuthOpen(false);
+        else if (guideOpen) setGuideOpen(false);
         else if (customOpen) setCustomOpen(false);
         else if (onlineOpen) setOnlineOpen(false);
         else if (profileOpen) setProfileOpen(false);
@@ -810,6 +903,7 @@ function ApexDiceApp() {
     customOpen,
     gameState.mode,
     gameState.phase,
+    guestAuthOpen,
     guideOpen,
     handleLockReady,
     handleNextClash,
@@ -900,6 +994,10 @@ function ApexDiceApp() {
           onDismissAuthError={() => setAuthError('')}
           onChangeAiDifficulty={setAiDifficulty}
           onGuestLogin={handleGuestLogin}
+          onOpenGuestAuth={(mode = 'register') => {
+            setGuestAuthMode(mode);
+            setGuestAuthOpen(true);
+          }}
           onGoogleLogin={handleGoogleLogin}
           onOpenProfile={(tab = 'overview') => {
             setProfileTab(tab);
@@ -1429,6 +1527,10 @@ function ApexDiceApp() {
         onClose={() => setProfileOpen(false)}
         onDismissAuthError={() => setAuthError('')}
         onGuestLogin={handleGuestLogin}
+        onOpenGuestAuth={(mode = 'register') => {
+          setGuestAuthMode(mode);
+          setGuestAuthOpen(true);
+        }}
         onGoogleLogin={() => handleGoogleLogin().catch(() => {})}
         onUpgradeGuestToGoogle={() => handleUpgradeGuestToGoogle().catch(() => {})}
         onSignOut={handleSignOut}
@@ -1454,6 +1556,8 @@ function ApexDiceApp() {
       <OnlineRoomModal
         open={onlineOpen}
         user={user}
+        guestSession={guestSession}
+        profile={profile}
         authLoading={authLoading}
         config={matchConfig}
         initialJoinCode={initialRoomCode}
@@ -1465,6 +1569,11 @@ function ApexDiceApp() {
         onSignIn={async () => {
           await handleUpgradeGuestToGoogle();
         }}
+        onQuickGuestSignIn={handleGuestLogin}
+        onOpenGuestAuth={(mode = 'register') => {
+          setGuestAuthMode(mode);
+          setGuestAuthOpen(true);
+        }}
         onSignOut={handleSignOut}
         onRoomEntered={(code, seat) => {
           clearTimers();
@@ -1475,6 +1584,15 @@ function ApexDiceApp() {
           setLastMatchRecap(null);
           setActiveRoomCode(code);
           setMyOnlineSeat(seat);
+          setRoomStatus(seat === 'p1' ? 'waiting' : 'playing');
+          setGameState(
+            createInitialMatch(
+              matchConfig,
+              'online',
+              profile?.displayName || guestSession?.username || user?.displayName?.split(' ')[0] || 'Player 1',
+              seat === 'p1' ? 'Waiting for P2...' : 'Player 2',
+            ),
+          );
           setOnlineNotice('');
           setOnlineOpen(false);
           setScreen('playing');
@@ -1483,6 +1601,16 @@ function ApexDiceApp() {
           setOnlineOpen(false);
           setCustomOpen(true);
         }}
+      />
+
+      <GuestAuthModal
+        open={guestAuthOpen}
+        initialMode={guestAuthMode}
+        busy={authBusy}
+        onClose={() => setGuestAuthOpen(false)}
+        onRegisterGuest={handleRegisterGuest}
+        onLoginGuest={handleLoginGuest}
+        onQuickGuest={handleGuestLogin}
       />
 
       <AdminPanelModal

@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Flame,
   History,
+  KeyRound,
   LogIn,
   LogOut,
   Pencil,
@@ -50,6 +51,7 @@ interface ProfileModalProps {
   onClose: () => void;
   onDismissAuthError?: () => void;
   onGuestLogin: () => Promise<void>;
+  onOpenGuestAuth: (mode?: 'register' | 'login') => void;
   onGoogleLogin: () => Promise<void>;
   onUpgradeGuestToGoogle: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -73,6 +75,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onClose,
   onDismissAuthError,
   onGuestLogin,
+  onOpenGuestAuth,
   onGoogleLogin,
   onUpgradeGuestToGoogle,
   onSignOut,
@@ -313,16 +316,26 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   standing.
                 </p>
               </div>
-              <div className="flex flex-col sm:flex-row gap-3 pt-1">
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => onOpenGuestAuth('register')}
+                  data-testid="modal-guest-auth-btn"
+                  className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
+                >
+                  <KeyRound className="w-4 h-4" aria-hidden="true" />
+                  Guest User &amp; Pass
+                </button>
                 <button
                   type="button"
                   disabled={authBusy}
                   onClick={() => void onGuestLogin()}
                   data-testid="modal-guest-login-btn"
-                  className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-900 font-bold text-sm transition-colors cursor-pointer"
                 >
                   <UserCheck className="w-4 h-4" aria-hidden="true" />
-                  Play as Guest
+                  Quick Guest
                 </button>
                 <button
                   type="button"
@@ -331,7 +344,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm transition-colors cursor-pointer"
                 >
                   <LogIn className="w-4 h-4" aria-hidden="true" />
-                  Sign in with Google
+                  Google Sign-In
                 </button>
               </div>
             </div>
@@ -340,10 +353,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               {anonymousAuthNotice && profile?.accountType === 'guest' && (
                 <div className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
-                    <strong>Local Guest Mode active:</strong> Your K/D stats &amp; badges save
-                    automatically on this browser. To sync Guest accounts to Firestore across devices,
-                    enable <em>Anonymous</em> in Firebase Console → Authentication → Sign-in method, or
-                    upgrade to Google anytime.
+                    <strong>Local Fallback Mode:</strong> Your stats are currently saved on this
+                    browser. Create a <em>Guest Username &amp; Password</em> or upgrade to Google to
+                    sync directly with Firebase across devices.
                   </div>
                   <button
                     type="button"

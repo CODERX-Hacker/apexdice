@@ -8,6 +8,7 @@ import {
   Swords,
 } from 'lucide-react';
 import { getAttackSpec, getRoundModifier, MAX_ATTACK_LEVEL } from '../game/catalog';
+import { getDieMaxForSlot } from '../game/engine';
 import { GameState, SeatId } from '../game/types';
 import { CubeDieSvg } from './DiceVisuals';
 
@@ -70,12 +71,26 @@ export const BattleBar: React.FC<BattleBarProps> = ({
                   : 'bg-slate-50 border-slate-200'
               }`}
             >
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 {clash.p1Roll.baseDice.map((v, i) => (
-                  <CubeDieSvg key={`p1-b-${i}`} value={v} rolling={isRollingClash} size="sm" />
+                  <div key={`p1-b-${i}`} className="flex flex-col items-center">
+                    <CubeDieSvg value={v} rolling={isRollingClash} size="sm" />
+                    {clash.p1Roll.baseDice.length > 1 && (
+                      <span className="font-mono text-[9px] font-bold text-slate-500 mt-0.5 tabular-nums">
+                        1–{getDieMaxForSlot(i)}
+                      </span>
+                    )}
+                  </div>
                 ))}
                 {clash.p1Roll.bonusDice.map((v, i) => (
-                  <CubeDieSvg key={`p1-x-${i}`} value={v} bonus rolling={isRollingClash} size="sm" />
+                  <div key={`p1-x-${i}`} className="flex flex-col items-center">
+                    <CubeDieSvg value={v} bonus rolling={isRollingClash} size="sm" />
+                    {clash.p1Roll.baseDice.length > 1 && (
+                      <span className="font-mono text-[9px] font-bold text-amber-700 mt-0.5 tabular-nums">
+                        1–{getDieMaxForSlot(clash.p1Roll.baseDice.length)}
+                      </span>
+                    )}
+                  </div>
                 ))}
               </div>
               <div className="min-w-0">
@@ -125,12 +140,26 @@ export const BattleBar: React.FC<BattleBarProps> = ({
                   : 'bg-slate-50 border-slate-200'
               }`}
             >
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 {clash.p2Roll.baseDice.map((v, i) => (
-                  <CubeDieSvg key={`p2-b-${i}`} value={v} rolling={isRollingClash} size="sm" />
+                  <div key={`p2-b-${i}`} className="flex flex-col items-center">
+                    <CubeDieSvg value={v} rolling={isRollingClash} size="sm" />
+                    {clash.p2Roll.baseDice.length > 1 && (
+                      <span className="font-mono text-[9px] font-bold text-slate-500 mt-0.5 tabular-nums">
+                        1–{getDieMaxForSlot(i)}
+                      </span>
+                    )}
+                  </div>
                 ))}
                 {clash.p2Roll.bonusDice.map((v, i) => (
-                  <CubeDieSvg key={`p2-x-${i}`} value={v} bonus rolling={isRollingClash} size="sm" />
+                  <div key={`p2-x-${i}`} className="flex flex-col items-center">
+                    <CubeDieSvg value={v} bonus rolling={isRollingClash} size="sm" />
+                    {clash.p2Roll.baseDice.length > 1 && (
+                      <span className="font-mono text-[9px] font-bold text-amber-700 mt-0.5 tabular-nums">
+                        1–{getDieMaxForSlot(clash.p2Roll.baseDice.length)}
+                      </span>
+                    )}
+                  </div>
                 ))}
               </div>
               <div className="min-w-0">

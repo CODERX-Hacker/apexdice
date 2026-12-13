@@ -15,6 +15,9 @@ import {
   createInitialMatch,
   drawRandomActiveSkills,
   finishPlayerShop,
+  formatDicePoolLabel,
+  getDiceMaxCaps,
+  getDieMaxForSlot,
   getSkillRollInfo,
   lockPlayerReady,
   performShopRoll,
@@ -301,26 +304,83 @@ test('turn-wise clash_roll rolls 1, 2, or 3 dice matching chosen action and igno
   assert.equal(state.clashRollSeat, 'p1');
 
   assert.equal(getSkillRollInfo(state, 'p1').diceCount, 3);
+  assert.deepEqual(getSkillRollInfo(state, 'p1').dieMaxes, [6, 5, 4]);
+  assert.equal(getSkillRollInfo(state, 'p1').dicePoolLabel, '3D (6·5·4)');
   assert.equal(getSkillRollInfo(state, 'p2').diceCount, 2);
+  assert.deepEqual(getSkillRollInfo(state, 'p2').dieMaxes, [6, 5]);
+  assert.equal(getSkillRollInfo(state, 'p2').dicePoolLabel, '2D (6·5)');
 
   // Out-of-turn roll by P2 before P1 must be ignored
   const ignored = rollPlayerClashDice(state, 'p2', sequenceRng([0.5]));
   assert.equal(ignored, state);
 
-  // P1 rolls 3 dice (values 5, 5, 6 -> sum 16)
+  // P1 rolls 3 stepped dice (caps 6, 5, 4): [0.75, 0.75, 0.99] -> [5, 4, 4] = 13
   state = rollPlayerClashDice(state, 'p1', sequenceRng([0.75, 0.75, 0.99]));
   assert.equal(state.phase, 'clash_roll');
   assert.equal(state.clashRollSeat, 'p2');
-  assert.equal(state.clashRolls.p1?.baseDice.length, 3);
-  assert.equal(state.clashRolls.p1?.rawDamage, 16);
+  assert.deepEqual(state.clashRolls.p1?.baseDice, [5, 4, 4]);
+  assert.equal(state.clashRolls.p1?.rawDamage, 13);
   assert.equal(state.clashRolls.p2, null);
 
-  // P2 rolls 2 dice (values 2, 2 -> sum 4)
+  // P2 rolls 2 stepped dice (caps 6, 5): [0.2, 0.2] -> [2, 2] = 4
   state = rollPlayerClashDice(state, 'p2', sequenceRng([0.2, 0.2]));
   assert.equal(state.phase, 'clash_result');
-  assert.equal(state.clashRolls.p2?.baseDice.length, 2);
+  assert.deepEqual(state.clashRolls.p2?.baseDice, [2, 2]);
   assert.equal(state.clashRolls.p2?.rawDamage, 4);
   assert.equal(state.lastClash?.winnerSeat, 'p1');
-  assert.equal(state.lastClash?.damageDealt, 16);
-  assert.equal(state.players.p2.hp, 24);
+  assert.equal(state.lastClash?.damageDealt, 13);
+  assert.equal(state.players.p2.hp, 27);
 });
+
+test('stepped multi-dice caps: 1D max 6, 2D max 6 then 5, 3D max 6 then 5 then 4 (including re-spins & bonus dice)', () => {
+  assert.equal(getDieMaxForSlot(0), 6);
+  assert.equal(getDieMaxForSlot(1), 5);
+  assert.equal(getDieMaxForSlot(2), 4);
+  assert.deepEqual(getDiceMaxCaps(1), [6]);
+  assert.deepEqual(getDiceMaxCaps(2), [6, 5]);
+  assert.deepEqual(getDiceMaxCaps(3), [6, 5, 4]);
+  assert.equal(formatDicePoolLabel(1), '1D6');
+  assert.equal(formatDicePoolLabel(2), '2D (6·5)');
+  assert.equal(formatDicePoolLabel(3), '3D (6·5·4)');
+
+  // Max RNG (0.9999) produces exact stepped maximums
+  const r1 = resolveAttackRoll('p1', '0.0', 1, () => 0.9999);
+  assert.deepEqual(r1.baseDice, [6]);
+
+  const r2 = resolveAttackRoll('p1', '2.2', 1, () => 0.9999);
+  assert.deepEqual(r2.baseDice, [6, 5]);
+  assert.equal(r2.rawDamage, 11);
+
+  const r3 = resolveAttackRoll('p1', '4.2', 1, () => 0.9999);
+  assert.deepEqual(r3.baseDice, [6, 5, 4]);
+  assert.equal(r3.rawDamage, 15);
+
+  // 2D skill with respinOnMax (4.3 Dragon Smash): bonus die caps at 4
+  const rBonus = resolveAttackRoll('p1', '4.3', 1, () => 0.9999);
+  assert.deepEqual(rBonus.baseDice, [6, 5]);
+  assert.deepEqual(rBonus.bonusDice, [4]);
+
+  // 1D skill with respinOnMax (1.3 Lucky Strike): bonus die caps at 6
+  const r1Bonus = resolveAttackRoll('p1', '1.3', 1, () => 0.9999);
+  assert.deepEqual(r1Bonus.baseDice, [6]);
+  assert.deepEqual(r1Bonus.bonusDice, [6]);
+
+  // 2D skill with respinLowest (3.3 Savage Twin): re-spun die respects its slot cap
+  const rRespin = resolveAttackRoll('p1', '3.3', 1, sequenceRng([0.99, 0.0, 0.99]));
+  assert.deepEqual(rRespin.baseDice, [6, 5]);
+  assert.deepEqual(rRespin.rerolledDice, [{ from: 1, to: 5 }]);
+
+  // Sweep 100 samples across 0..0.999 to verify strict bounds on 2D & 3D
+  for (let i = 0; i < 100; i++) {
+    const sample = i / 100;
+    const roll2d = resolveAttackRoll('p1', '2.4', 1, sequenceRng([sample, (sample + 0.37) % 1, (sample + 0.73) % 1]));
+    assert.ok(roll2d.baseDice[0] >= 1 && roll2d.baseDice[0] <= 6);
+    assert.ok(roll2d.baseDice[1] >= 1 && roll2d.baseDice[1] <= 5);
+
+    const roll3d = resolveAttackRoll('p1', '4.2', 2, sequenceRng([sample, (sample + 0.29) % 1, (sample + 0.61) % 1]));
+    assert.ok(roll3d.baseDice[0] >= 1 && roll3d.baseDice[0] <= 6);
+    assert.ok(roll3d.baseDice[1] >= 1 && roll3d.baseDice[1] <= 5);
+    assert.ok(roll3d.baseDice[2] >= 1 && roll3d.baseDice[2] <= 4);
+  }
+});
+

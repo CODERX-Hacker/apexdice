@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Ban,
   Check,
   Copy,
   ExternalLink,
+  KeyRound,
   Link2,
   LogIn,
   LogOut,
@@ -14,12 +15,13 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { GuestSessionState } from '../game/guestAuth';
+import { PlayerProfile } from '../game/profileStats';
 import { MatchConfig, SeatId } from '../game/types';
 import {
   formatGoogleAuthError,
   getFirebaseAuthConsoleUrl,
   isRedirectInitiatedError,
-  tryCloudAnonymousSync,
 } from '../services/profileService';
 import {
   createOnlineRoom,
@@ -31,6 +33,8 @@ import {
 interface OnlineRoomModalProps {
   open: boolean;
   user: User | null;
+  guestSession: GuestSessionState | null;
+  profile: PlayerProfile | null;
   authLoading: boolean;
   config: MatchConfig;
   initialJoinCode?: string;
@@ -40,6 +44,8 @@ interface OnlineRoomModalProps {
   isAdmin?: boolean;
   onClose: () => void;
   onSignIn: () => Promise<void>;
+  onQuickGuestSignIn: () => Promise<void>;
+  onOpenGuestAuth: (mode?: 'register' | 'login') => void;
   onSignOut: () => Promise<void>;
   onRoomEntered: (code: string, seat: SeatId) => void;
   onOpenCustomSetup: () => void;
@@ -48,6 +54,8 @@ interface OnlineRoomModalProps {
 export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
   open,
   user,
+  guestSession,
+  profile,
   authLoading,
   config,
   initialJoinCode = '',
@@ -57,22 +65,52 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
   isAdmin = false,
   onClose,
   onSignIn,
+  onQuickGuestSignIn,
+  onOpenGuestAuth,
   onSignOut,
   onRoomEntered,
   onOpenCustomSetup,
 }) => {
   const [tab, setTab] = useState<'create' | 'join'>(initialJoinCode ? 'join' : 'create');
-  const [displayName, setDisplayName] = useState(user?.displayName?.split(' ')[0] ?? '');
+  const [displayName, setDisplayName] = useState(
+    profile?.displayName ?? guestSession?.username ?? user?.displayName?.split(' ')[0] ?? '',
+  );
   const [joinCode, setJoinCode] = useState(normalizeRoomCode(initialJoinCode));
   const [busy, setBusy] = useState(false);
   const [guestBusy, setGuestBusy] = useState(false);
   const [error, setError] = useState('');
   const [copiedHelp, setCopiedHelp] = useState(false);
 
+  useEffect(() => {
+    const normalized = normalizeRoomCode(initialJoinCode);
+    if (normalized) {
+      setJoinCode(normalized);
+      setTab('join');
+    }
+  }, [initialJoinCode, open]);
+
+  useEffect(() => {
+    const candidate =
+      profile?.displayName ||
+      guestSession?.username ||
+      user?.displayName?.split(' ')[0] ||
+      '';
+    if (candidate && !displayName.trim()) {
+      setDisplayName(candidate);
+    }
+  }, [displayName, guestSession?.username, profile?.displayName, user?.displayName]);
+
   if (!open) return null;
+
+  const isAuthenticated = Boolean(user || guestSession);
+  const isGuestAccount = Boolean(
+    user?.isAnonymous || user?.email?.endsWith('@guest.apexdice.app') || (!user && guestSession),
+  );
 
   const effectiveName = (
     displayName.trim() ||
+    profile?.displayName ||
+    guestSession?.username ||
     user?.displayName?.split(' ')[0] ||
     (user?.isAnonymous ? `Guest_${user.uid.slice(0, 4).toUpperCase()}` : 'Duelist')
   ).slice(0, 40);
@@ -119,20 +157,13 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
     }
   };
 
-  const handleCloudGuestClick = async () => {
+  const handleQuickGuestClick = async () => {
     setError('');
     setGuestBusy(true);
     try {
-      await tryCloudAnonymousSync();
+      await onQuickGuestSignIn();
     } catch (err) {
-      const code = (err as { code?: string })?.code ?? '';
-      if (code === 'auth/admin-restricted-operation' || code === 'auth/operation-not-allowed') {
-        setError(
-          'Cloud Guest Sign-In is disabled in Firebase Console. Use "Sign in with Google" above, or enable Anonymous Sign-In under Authentication → Sign-in method.',
-        );
-      } else {
-        setError(formatGoogleAuthError(err));
-      }
+      setError(err instanceof Error ? err.message : 'Unable to start Online Guest session.');
     } finally {
       setGuestBusy(false);
     }
@@ -167,66 +198,78 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
         <div className="p-5 space-y-5">
           {authLoading ? (
             <p className="text-sm text-slate-600">Checking connection...</p>
-          ) : !user ? (
-            <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
-              <p className="text-sm text-slate-700 leading-relaxed">
-                Sign in with <strong>Google</strong> or as an <strong>Online Guest</strong> to host
-                or join live multiplayer rooms via 6-character code.
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  data-testid="online-google-signin-btn"
-                  onClick={handleSignInClick}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
-                >
-                  <LogIn className="w-4 h-4" aria-hidden="true" />
-                  Sign in with Google
-                </button>
-                <button
-                  type="button"
-                  data-testid="online-guest-signin-btn"
-                  disabled={guestBusy}
-                  onClick={() => void handleCloudGuestClick()}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-bold text-sm transition-colors cursor-pointer"
-                >
-                  <UserCheck className="w-4 h-4" aria-hidden="true" />
-                  {guestBusy ? 'Connecting...' : 'Online Guest'}
-                </button>
-              </div>
-            </div>
           ) : (
             <>
-              <div className="flex items-center justify-between gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5">
-                <span className="text-slate-700 truncate">
-                  Signed in as{' '}
-                  <strong className="text-slate-900">
-                    {user.isAnonymous ? effectiveName : user.displayName || 'Player'}
-                  </strong>{' '}
-                  <span className="font-mono text-[11px] text-slate-500">
-                    ({user.isAnonymous ? 'Guest' : 'Google'})
-                  </span>
-                </span>
-                <div className="flex items-center gap-3 shrink-0">
-                  {user.isAnonymous && (
+              {!isAuthenticated ? (
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-700">
+                    <span>
+                      Playing as <strong className="text-slate-900">Instant Guest</strong> · Sign in optionally to save career stats on Firebase:
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => void handleSignInClick()}
-                      className="text-amber-700 hover:text-amber-600 font-semibold cursor-pointer whitespace-nowrap"
+                      data-testid="online-google-signin-btn"
+                      onClick={handleSignInClick}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
                     >
-                      Link Google
+                      <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                      Google
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void onSignOut()}
-                    className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                    Sign out
-                  </button>
+                    <button
+                      type="button"
+                      data-testid="online-guest-auth-btn"
+                      onClick={() => onOpenGuestAuth('register')}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition-colors cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                      Guest User &amp; Pass
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="online-guest-signin-btn"
+                      disabled={guestBusy}
+                      onClick={() => void handleQuickGuestClick()}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-semibold text-xs transition-colors cursor-pointer"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      {guestBusy ? 'Creating...' : '1-Click Guest'}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5">
+                  <span className="text-slate-700 truncate">
+                    Signed in as{' '}
+                    <strong className="text-slate-900">
+                      {isGuestAccount ? effectiveName : user?.displayName || effectiveName}
+                    </strong>{' '}
+                    <span className="font-mono text-[11px] text-slate-500">
+                      ({isGuestAccount ? 'Guest · Firebase' : 'Google'})
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {isGuestAccount && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSignInClick()}
+                        className="text-amber-700 hover:text-amber-600 font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        Link Google
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void onSignOut()}
+                      className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                      Sign out
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {isBanned && (
                 <div className="rounded-xl bg-rose-50 border-2 border-rose-300 px-3.5 py-3 text-xs text-rose-800 flex items-start gap-2">

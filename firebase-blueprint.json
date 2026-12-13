@@ -389,6 +389,43 @@
         "updatedAtMs",
         "updatedAt"
       ]
+    },
+    "GuestAccount": {
+      "title": "Guest Duelist Account Credentials",
+      "description": "Salted PBKDF2 credential verifier for guest username and password accounts stored on Firebase.",
+      "type": "object",
+      "properties": {
+        "usernameKey": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]{3,24}$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "uid": { "type": "string", "minLength": 9, "maxLength": 30, "pattern": "^guest_[a-z0-9_]{3,24}$" },
+        "salt": { "type": "string", "minLength": 32, "maxLength": 32, "pattern": "^[a-f0-9]{32}$" },
+        "passwordHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["usernameKey", "username", "uid", "salt", "passwordHash", "createdAt", "updatedAt"]
+    },
+    "GuestSecret": {
+      "title": "Guest Write-Authorization Secret",
+      "description": "Write-once unreadable capability hash used in Firestore security rules to authorize guest mutations.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 9, "maxLength": 30, "pattern": "^guest_[a-z0-9_]{3,24}$" },
+        "secret": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "secret", "createdAt"]
+    },
+    "GuestProof": {
+      "title": "Guest Atomic Transaction Proof",
+      "description": "Unreadable ephemeral batch proof document written alongside guest Firestore mutations.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 9, "maxLength": 30, "pattern": "^guest_[a-z0-9_]{3,24}$" },
+        "secret": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "secret", "updatedAt"]
     }
   },
   "firestore": {
@@ -409,6 +446,24 @@
         "$ref": "#/entities/MatchHistoryEntry"
       },
       "description": "Recent match history records owned by the duelist."
+    },
+    "/guestAccounts/{usernameKey}": {
+      "schema": {
+        "$ref": "#/entities/GuestAccount"
+      },
+      "description": "Salted PBKDF2 username and password accounts for persistent Firebase guest players."
+    },
+    "/guestSecrets/{uid}": {
+      "schema": {
+        "$ref": "#/entities/GuestSecret"
+      },
+      "description": "Unreadable write-once guest authorization capability secrets."
+    },
+    "/guestProofs/{uid}": {
+      "schema": {
+        "$ref": "#/entities/GuestProof"
+      },
+      "description": "Unreadable atomic batch proofs verified by security rules for guest writes."
     },
     "/admins/{adminUid}": {
       "schema": {

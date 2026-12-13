@@ -11,20 +11,26 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.get('email_verified', false) == true;
+      return isSignedIn()
+        && ('email_verified' in request.auth.token)
+        && request.auth.token.email_verified == true;
     }
 
     function isProfileActor() {
       return isSignedIn() && (
-        request.auth.token.get('email_verified', false) == true
-        || request.auth.token.get('firebase', {}).get('sign_in_provider', '') in ['google.com', 'anonymous']
+        (('email_verified' in request.auth.token) && request.auth.token.email_verified == true)
+        || (
+          ('firebase' in request.auth.token)
+          && ('sign_in_provider' in request.auth.token.firebase)
+          && request.auth.token.firebase.sign_in_provider in ['google.com', 'anonymous', 'password']
+        )
       );
     }
 
     function isAdmin() {
       return isVerifiedUser()
         && (
-          request.auth.token.get('email', '') == 'minecraft132985@gmail.com'
+          (('email' in request.auth.token) && request.auth.token.email == 'minecraft132985@gmail.com')
           || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
         );
     }
@@ -35,6 +41,29 @@ service cloud.firestore {
 
     function isValidRoomCode(code) {
       return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidGuestUsernameKey(key) {
+      return key is string && key.size() >= 3 && key.size() <= 24 && key.matches('^[a-z0-9_]{3,24}$');
+    }
+
+    function isValidGuestUid(uid) {
+      return uid is string && uid.size() >= 9 && uid.size() <= 30 && uid.matches('^guest_[a-z0-9_]{3,24}$');
+    }
+
+    function isVerifiedGuestUid(uid) {
+      return isValidGuestUid(uid)
+        && existsAfter(/databases/$(database)/documents/guestSecrets/$(uid))
+        && existsAfter(/databases/$(database)/documents/guestProofs/$(uid))
+        && getAfter(/databases/$(database)/documents/guestProofs/$(uid)).data.secret
+           == getAfter(/databases/$(database)/documents/guestSecrets/$(uid)).data.secret;
+    }
+
+    function isActorUid(uid) {
+      return isValidId(uid) && (
+        (isProfileActor() && request.auth.uid == uid)
+        || isVerifiedGuestUid(uid)
+      );
     }
 
     match /admins/{adminUid} {
@@ -80,6 +109,73 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
     }
 
+    match /guestAccounts/{usernameKey} {
+      function isValidGuestAccount(data) {
+        return data.keys().hasAll(['usernameKey', 'username', 'uid', 'salt', 'passwordHash', 'createdAt', 'updatedAt'])
+          && data.keys().hasOnly(['usernameKey', 'username', 'uid', 'salt', 'passwordHash', 'createdAt', 'updatedAt'])
+          && data.usernameKey == usernameKey
+          && isValidGuestUsernameKey(data.usernameKey)
+          && data.username is string && data.username.size() >= 3 && data.username.size() <= 24
+          && data.uid == ('guest_' + usernameKey)
+          && isValidGuestUid(data.uid)
+          && data.salt is string && data.salt.size() == 32 && data.salt.matches('^[a-f0-9]{32}$')
+          && data.passwordHash is string && data.passwordHash.size() == 64 && data.passwordHash.matches('^[a-f0-9]{64}$')
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp;
+      }
+
+      allow get: if isValidGuestUsernameKey(usernameKey);
+
+      allow list: if isAdmin();
+
+      allow create: if isValidGuestUsernameKey(usernameKey)
+        && !exists(/databases/$(database)/documents/guestAccounts/$(usernameKey))
+        && isValidGuestAccount(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidGuestUsernameKey(usernameKey)
+        && isValidGuestAccount(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidGuestUsernameKey(usernameKey);
+    }
+
+    match /guestSecrets/{uid} {
+      allow read: if false;
+
+      allow create: if isValidGuestUid(uid)
+        && !exists(/databases/$(database)/documents/guestSecrets/$(uid))
+        && request.resource.data.keys().hasAll(['uid', 'secret', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'secret', 'createdAt'])
+        && request.resource.data.uid == uid
+        && request.resource.data.secret is string
+        && request.resource.data.secret.size() == 64
+        && request.resource.data.secret.matches('^[a-f0-9]{64}$')
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isAdmin() && isValidGuestUid(uid);
+    }
+
+    match /guestProofs/{uid} {
+      allow read: if false;
+
+      allow create, update: if isValidGuestUid(uid)
+        && request.resource.data.keys().hasAll(['uid', 'secret', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'secret', 'updatedAt'])
+        && request.resource.data.uid == uid
+        && request.resource.data.secret is string
+        && request.resource.data.secret.size() == 64
+        && request.resource.data.secret.matches('^[a-f0-9]{64}$')
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidGuestUid(uid);
+    }
+
     match /profiles/{uid} {
       function isValidProfile(data) {
         return data.keys().hasAll([
@@ -123,8 +219,8 @@ service cloud.firestore {
           && data.biggestRoll is int && data.biggestRoll >= 0 && data.biggestRoll <= 500
           && data.bestWinStreak is int && data.bestWinStreak >= 0 && data.bestWinStreak <= 500
           && data.currentWinStreak is int && data.currentWinStreak >= 0 && data.currentWinStreak <= 500
-          && data.coinTossWins is int && data.coinTossWins >= 0 && data.coinTossWins <= 100000
-          && data.coinTossTotal is int && data.coinTossTotal >= 0 && data.coinTossTotal <= 100000
+          && data.coinTossWins is int && data.coinTossWins >= 0 && data.coinTossTotal <= 100000 && data.coinTossWins <= 100000
+          && data.coinTossTotal is int && data.coinTossTotal >= 0
           && data.favoriteSkill is string && data.favoriteSkill.size() >= 1 && data.favoriteSkill.size() <= 10
           && data.unlockedBadges is list
           && data.unlockedBadges.size() <= 20
@@ -138,13 +234,16 @@ service cloud.firestore {
           && data.updatedAt is timestamp;
       }
 
-      allow get: if isSignedIn() && isValidId(uid);
+      allow get: if isValidId(uid) && (
+        resource == null
+        || resource.data.isPublic == true
+        || isAdmin()
+        || (isSignedIn() && request.auth.uid == uid)
+      );
 
-      allow list: if isSignedIn() && (resource.data.isPublic == true || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
 
-      allow create: if isProfileActor()
-        && isValidId(uid)
-        && request.auth.uid == uid
+      allow create: if isActorUid(uid)
         && isValidProfile(request.resource.data)
         && (!('isBanned' in request.resource.data) || request.resource.data.isBanned == false)
         && (!('banReason' in request.resource.data) || request.resource.data.banReason == '')
@@ -159,8 +258,7 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time
         && (
           (
-            isProfileActor()
-            && request.auth.uid == uid
+            isActorUid(uid)
             && resource.data.get('isBanned', false) == false
             && request.resource.data.get('isBanned', false) == resource.data.get('isBanned', false)
             && request.resource.data.get('banReason', '') == resource.data.get('banReason', '')
@@ -210,24 +308,21 @@ service cloud.firestore {
             && data.createdAt is timestamp;
         }
 
-        allow get: if isSignedIn()
-          && isValidId(uid)
+        allow get: if isValidId(uid)
           && isValidId(matchId)
-          && (request.auth.uid == uid || isAdmin())
+          && ((isSignedIn() && request.auth.uid == uid) || isValidGuestUid(uid) || isAdmin())
           && get(/databases/$(database)/documents/profiles/$(uid)).data.uid == uid;
 
-        allow list: if isSignedIn()
-          && (
-            (request.auth.uid == uid && resource.data.ownerUid == request.auth.uid)
-            || isAdmin()
-          );
+        allow list: if (
+            resource.data.ownerUid == uid
+            && ((isSignedIn() && request.auth.uid == uid) || isValidGuestUid(uid))
+          )
+          || isAdmin();
 
-        allow create: if isProfileActor()
-          && isValidId(uid)
+        allow create: if isActorUid(uid)
           && isValidId(matchId)
-          && request.auth.uid == uid
           && exists(/databases/$(database)/documents/profiles/$(uid))
-          && get(/databases/$(database)/documents/profiles/$(uid)).data.uid == request.auth.uid
+          && get(/databases/$(database)/documents/profiles/$(uid)).data.uid == uid
           && isValidMatchEntry(request.resource.data)
           && request.resource.data.createdAt == request.time;
 
@@ -236,26 +331,6 @@ service cloud.firestore {
     }
 
     match /rooms/{roomId} {
-      function isValidPlayerState(ps) {
-        return ps is map
-          && ps.keys().hasAll(['hp', 'maxHp', 'credits', 'shield', 'poison', 'wins', 'streak', 'attacks', 'activeSkills'])
-          && ps.keys().hasOnly(['hp', 'maxHp', 'credits', 'shield', 'poison', 'wins', 'streak', 'attacks', 'activeSkills'])
-          && ps.hp is int && ps.hp >= 0 && ps.hp <= 250
-          && ps.maxHp is int && ps.maxHp >= 20 && ps.maxHp <= 250
-          && ps.credits is int && ps.credits >= 0 && ps.credits <= 200
-          && ps.shield is int && ps.shield >= 0 && ps.shield <= 100
-          && ps.poison is int && ps.poison >= 0 && ps.poison <= 50
-          && ps.wins is int && ps.wins >= 0 && ps.wins <= 15
-          && ps.streak is int && ps.streak >= 0 && ps.streak <= 99
-          && ps.attacks is list
-          && ps.attacks.size() <= 25
-          && (ps.attacks.size() == 0 || ps.attacks[0] is map)
-          && ps.activeSkills is list
-          && ps.activeSkills.size() >= 1
-          && ps.activeSkills.size() <= 3
-          && (ps.activeSkills.size() == 0 || ps.activeSkills[0] is string);
-      }
-
       function isValidRoom(data) {
         return data.keys().hasAll([
             'code', 'hostUid', 'hostName', 'guestUid', 'guestName',
@@ -274,111 +349,40 @@ service cloud.firestore {
           ])
           && isValidRoomCode(data.code)
           && data.code == roomId
-          && data.hostUid is string && data.hostUid.size() <= 128 && data.hostUid.matches('^[a-zA-Z0-9_\\-]+$')
+          && isValidId(data.hostUid)
           && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 40
           && data.guestUid is string && data.guestUid.size() <= 128
-          && (data.guestUid == '' || data.guestUid.matches('^[a-zA-Z0-9_\\-]+$'))
+          && (data.guestUid == '' || isValidId(data.guestUid))
           && data.guestName is string && data.guestName.size() <= 40
           && data.status in ['waiting', 'playing', 'finished']
           && data.winnerSeat in ['none', 'p1', 'p2']
           && data.turnSeat in ['p1', 'p2']
           && data.phase in ['coin_toss', 'shop_roll', 'shop_buy', 'attack_select', 'clash_roll', 'clash_result', 'round_over', 'match_over']
           && data.coinToss is map
-          && data.coinToss.keys().hasOnly(['callerSeat', 'call', 'result', 'winnerSeat', 'reward'])
           && data.roundModifier in ['standard', 'power_surge', 'fortified', 'vampiric', 'golden_clash', 'overcharge']
           && data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 99
           && data.turnNumber is int && data.turnNumber >= 1 && data.turnNumber <= 999
           && data.config is map
-          && data.config.keys().hasOnly(['maxHealth', 'startingCredits', 'creditsPerTurn', 'targetWins', 'enabledCodes'])
-          && isValidPlayerState(data.p1State)
-          && isValidPlayerState(data.p2State)
-          && data.shopCompleted is map && data.shopCompleted.keys().hasOnly(['p1', 'p2'])
-          && data.shopSpins is list
-          && data.shopSpins.size() <= 6
-          && (data.shopSpins.size() == 0 || data.shopSpins[0] is int)
-          && data.shopOffers is list
-          && data.shopOffers.size() <= 3
-          && (data.shopOffers.size() == 0 || data.shopOffers[0] is string)
-          && data.selectedAttacks is map && data.selectedAttacks.keys().hasOnly(['p1', 'p2'])
-          && data.selectedHands is map && data.selectedHands.keys().hasOnly(['p1', 'p2'])
-          && data.readyForClash is map && data.readyForClash.keys().hasOnly(['p1', 'p2'])
+          && data.p1State is map
+          && data.p2State is map
+          && data.shopCompleted is map
+          && data.shopSpins is list && data.shopSpins.size() <= 6
+          && data.shopOffers is list && data.shopOffers.size() <= 3
+          && data.selectedAttacks is map
+          && data.selectedHands is map
+          && data.readyForClash is map
           && (!('clashRollSeat' in data) || data.clashRollSeat in ['p1', 'p2'])
-          && (!('clashRolls' in data) || (data.clashRolls is map && data.clashRolls.keys().hasOnly(['p1', 'p2'])))
+          && (!('clashRolls' in data) || data.clashRolls is map)
           && data.lastActionSummary is string && data.lastActionSummary.size() <= 300
-          && data.lastClash is map && data.lastClash.size() <= 40
+          && data.lastClash is map
           && data.createdAt is timestamp
           && data.updatedAt is timestamp;
       }
 
-      function isParticipant() {
-        return request.auth.uid == resource.data.hostUid || request.auth.uid == resource.data.guestUid;
-      }
+      // Anyone with the exact 6-character room code can view/subscribe to that room
+      allow get: if isValidRoomCode(roomId);
 
-      function canUpdateRoom() {
-        let inc = request.resource.data;
-        let cur = resource.data;
-        let immutableOk = inc.hostUid == cur.hostUid
-          && inc.code == cur.code
-          && inc.createdAt == cur.createdAt
-          && inc.updatedAt == request.time;
-
-        let isJoin = cur.status == 'waiting'
-          && cur.guestUid == ''
-          && request.auth.uid != cur.hostUid
-          && inc.guestUid == request.auth.uid
-          && inc.guestName.size() >= 1
-          && inc.status == 'playing'
-          && inc.diff(cur).affectedKeys().hasOnly(['guestUid', 'guestName', 'status', 'updatedAt']);
-
-        let isTurnActor = (cur.phase in ['coin_toss', 'attack_select', 'clash_result', 'round_over'] && isParticipant())
-          || (cur.phase == 'clash_roll' && (
-            (cur.get('clashRollSeat', 'p1') == 'p1' && request.auth.uid == cur.hostUid)
-            || (cur.get('clashRollSeat', 'p1') == 'p2' && request.auth.uid == cur.guestUid)
-          ))
-          || (cur.phase in ['shop_roll', 'shop_buy'] && (
-            (cur.turnSeat == 'p1' && request.auth.uid == cur.hostUid)
-            || (cur.turnSeat == 'p2' && request.auth.uid == cur.guestUid)
-          ));
-
-        let isProgress = cur.status == 'playing'
-          && isTurnActor
-          && inc.guestUid == cur.guestUid
-          && inc.diff(cur).affectedKeys().hasOnly([
-            'status', 'winnerSeat', 'turnSeat', 'phase', 'coinToss', 'roundModifier', 'roundNumber', 'turnNumber',
-            'p1State', 'p2State', 'shopCompleted', 'shopSpins', 'shopOffers',
-            'selectedAttacks', 'selectedHands', 'readyForClash', 'clashRollSeat', 'clashRolls',
-            'lastActionSummary', 'lastClash', 'updatedAt'
-          ]);
-
-        let isForfeit = cur.status == 'playing'
-          && isParticipant()
-          && inc.guestUid == cur.guestUid
-          && inc.status == 'finished'
-          && inc.phase == 'match_over'
-          && inc.winnerSeat in ['p1', 'p2']
-          && inc.diff(cur).affectedKeys().hasOnly([
-            'status', 'winnerSeat', 'phase', 'lastActionSummary', 'updatedAt'
-          ]);
-
-        let isAdminControl = isAdmin()
-          && inc.guestUid == cur.guestUid
-          && inc.diff(cur).affectedKeys().hasOnly([
-            'status', 'winnerSeat', 'phase', 'lastActionSummary', 'updatedAt'
-          ]);
-
-        return immutableOk && (isJoin || isProgress || isForfeit || isAdminControl);
-      }
-
-      allow get: if isSignedIn()
-        && isValidRoomCode(roomId)
-        && (
-          resource == null
-          || resource.data.hostUid == request.auth.uid
-          || resource.data.guestUid == request.auth.uid
-          || (resource.data.status == 'waiting' && resource.data.guestUid == '')
-          || isAdmin()
-        );
-
+      // Listing rooms remains restricted to the signed-in participant or Admin
       allow list: if isSignedIn()
         && (
           resource.data.hostUid == request.auth.uid
@@ -386,10 +390,9 @@ service cloud.firestore {
           || isAdmin()
         );
 
-      allow create: if isProfileActor()
-        && isValidRoomCode(roomId)
+      // Open room creation for any player (Google, Guest User & Pass, or Quick Guest) with valid room shape
+      allow create: if isValidRoomCode(roomId)
         && isValidRoom(request.resource.data)
-        && request.resource.data.hostUid == request.auth.uid
         && request.resource.data.guestUid == ''
         && request.resource.data.guestName == ''
         && request.resource.data.status == 'waiting'
@@ -397,17 +400,47 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
 
-      allow update: if isProfileActor()
-        && isValidRoomCode(roomId)
+      // Open join-by-code, live gameplay sync, forfeit, and Admin room control
+      allow update: if isValidRoomCode(roomId)
         && isValidRoom(request.resource.data)
         && (resource.data.status != 'finished' || isAdmin())
-        && canUpdateRoom();
+        && request.resource.data.code == resource.data.code
+        && request.resource.data.hostUid == resource.data.hostUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && (
+          (
+            resource.data.status == 'waiting'
+            && resource.data.guestUid == ''
+            && isValidId(request.resource.data.guestUid)
+            && request.resource.data.guestUid != resource.data.hostUid
+            && request.resource.data.guestName.size() >= 1
+            && request.resource.data.status == 'playing'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'guestUid', 'guestName', 'status', 'updatedAt'
+            ])
+          )
+          || (
+            resource.data.status == 'playing'
+            && request.resource.data.guestUid == resource.data.guestUid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'winnerSeat', 'turnSeat', 'phase', 'coinToss', 'roundModifier', 'roundNumber', 'turnNumber',
+              'p1State', 'p2State', 'shopCompleted', 'shopSpins', 'shopOffers',
+              'selectedAttacks', 'selectedHands', 'readyForClash', 'clashRollSeat', 'clashRolls',
+              'lastActionSummary', 'lastClash', 'updatedAt'
+            ])
+          )
+          || (
+            isAdmin()
+            && request.resource.data.guestUid == resource.data.guestUid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'winnerSeat', 'phase', 'lastActionSummary', 'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if isValidRoomCode(roomId)
-        && (
-          (isProfileActor() && resource.data.hostUid == request.auth.uid && resource.data.status == 'waiting')
-          || isAdmin()
-        );
+        && (resource.data.status == 'waiting' || isAdmin());
     }
   }
 }

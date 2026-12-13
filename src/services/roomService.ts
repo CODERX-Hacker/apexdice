@@ -8,11 +8,13 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { getActiveActorIdentity, getActiveGuestSession } from './profileService';
 import { getAttackSpec } from '../game/catalog';
 import {
   createFreshSeatTelemetry,
@@ -122,18 +124,30 @@ export function formatRoomServiceError(err: unknown): string {
       inner = parsed.error;
       const op = parsed.operationType ?? 'write';
       const path = parsed.path ?? 'rooms';
-      const provider = parsed.authInfo?.isAnonymous
-        ? 'anonymous'
-        : parsed.authInfo?.providerInfo?.[0]?.providerId ?? 'none';
-      const verified = parsed.authInfo?.emailVerified ? 'verified' : 'unverified';
-      detail = ` (${op} ${path} · uid=${parsed.authInfo?.userId ?? 'none'} · ${provider}/${verified} · ${inner})`;
+      const guestSession = getActiveGuestSession();
+      const uid = parsed.authInfo?.userId ?? guestSession?.uid ?? 'none';
+      const provider = parsed.authInfo?.userId
+        ? parsed.authInfo?.isAnonymous
+          ? 'anonymous'
+          : parsed.authInfo?.providerInfo?.[0]?.providerId ?? 'none'
+        : guestSession
+        ? 'firestore_guest'
+        : 'none';
+      const verified = parsed.authInfo?.userId
+        ? parsed.authInfo?.emailVerified
+          ? 'verified'
+          : 'unverified'
+        : guestSession
+        ? 'verified'
+        : 'none';
+      detail = ` (${op} ${path} · uid=${uid} · ${provider}/${verified} · ${inner})`;
     }
   } catch {
     // Plain error string
   }
   const lower = inner.toLowerCase();
   if (lower.includes('permission') || lower.includes('insufficient')) {
-    return `Room access was denied by security rules. Please ensure you are signed in (Google or Guest), not suspended, and entering a valid open 6-character room code.${detail}`;
+    return `Room access was denied by Firebase rules. Please check that you are entering a valid open 6-character room code and try again.${detail}`;
   }
   if (lower.includes('offline') || lower.includes('unavailable')) {
     return 'Unable to reach Firebase right now. Please check your internet connection and try again.';
@@ -555,13 +569,44 @@ export function buildNewRoomPayload(
   };
 }
 
+function resolveRoomParticipant(displayName?: string): { uid: string; displayName: string } {
+  const actor = getActiveActorIdentity(auth.currentUser);
+  if (actor) {
+    return {
+      uid: actor.uid,
+      displayName: (displayName || actor.displayName).trim().slice(0, 40) || actor.displayName,
+    };
+  }
+  const fallbackKey = 'apex_dice_ephemeral_room_uid_v1';
+  let uid = '';
+  try {
+    uid = window.localStorage.getItem(fallbackKey) ?? '';
+  } catch {
+    uid = '';
+  }
+  if (!/^[a-zA-Z0-9_\-]{6,64}$/.test(uid)) {
+    uid = `player_${Math.random().toString(36).slice(2, 10)}`;
+    try {
+      window.localStorage.setItem(fallbackKey, uid);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return {
+    uid,
+    displayName: (displayName ?? '').trim().slice(0, 40) || 'Guest Duelist',
+  };
+}
+
 export async function createOnlineRoom(
   rawConfig: Partial<MatchConfig>,
   displayName: string,
 ): Promise<{ code: string; seat: SeatId }> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Sign in with Google or Play as Guest first to create an online room.');
-  await user.getIdToken().catch(() => null);
+  if (user) {
+    await user.getIdToken(true).catch(() => null);
+  }
+  const actor = resolveRoomParticipant(displayName);
 
   let code = generateRoomCode();
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -570,10 +615,11 @@ export async function createOnlineRoom(
     code = generateRoomCode();
   }
 
-  const payload = buildNewRoomPayload(code, user.uid, displayName, rawConfig);
+  const payload = buildNewRoomPayload(code, actor.uid, actor.displayName, rawConfig);
   const path = `rooms/${code}`;
+  const roomRef = doc(db, 'rooms', code);
   try {
-    await setDoc(doc(db, 'rooms', code), {
+    await setDoc(roomRef, {
       ...payload,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -589,8 +635,10 @@ export async function joinOnlineRoom(
   displayName: string,
 ): Promise<{ code: string; seat: SeatId }> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Sign in with Google or Play as Guest first to join an online room.');
-  await user.getIdToken().catch(() => null);
+  if (user) {
+    await user.getIdToken(true).catch(() => null);
+  }
+  const actor = resolveRoomParticipant(displayName);
 
   const code = normalizeRoomCode(rawCode);
   if (!isValidRoomCode(code)) {
@@ -613,16 +661,16 @@ export async function joinOnlineRoom(
 
   const data = snap.data() as OnlineRoomData;
 
-  if (data.hostUid === user.uid) return { code, seat: 'p1' };
-  if (data.guestUid === user.uid) return { code, seat: 'p2' };
+  if (data.hostUid === actor.uid) return { code, seat: 'p1' };
+  if (data.guestUid === actor.uid) return { code, seat: 'p2' };
   if (data.status !== 'waiting' || data.guestUid !== '') {
     throw new Error(`Room "${code}" is already full or finished.`);
   }
 
-  const guestName = displayName.trim().slice(0, 40) || 'Player 2';
+  const guestName = actor.displayName.trim().slice(0, 40) || 'Player 2';
   try {
     await updateDoc(roomRef, {
-      guestUid: user.uid,
+      guestUid: actor.uid,
       guestName,
       status: 'playing',
       updatedAt: serverTimestamp(),
@@ -659,36 +707,108 @@ export function subscribeToRoom(
   );
 }
 
+export async function commitOnlineLockReady(
+  code: string,
+  seat: SeatId,
+  chosenCode: string,
+): Promise<void> {
+  const path = `rooms/${code}`;
+  const roomRef = doc(db, 'rooms', code);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const room = snap.data() as OnlineRoomData;
+      if (room.status !== 'playing' || room.phase !== 'attack_select') return;
+
+      const player = seat === 'p1' ? room.p1State : room.p2State;
+      const active =
+        Array.isArray(player.activeSkills) && player.activeSkills.length > 0
+          ? player.activeSkills
+          : ['0.0'];
+      const validCode = active.includes(chosenCode) ? chosenCode : active[0] ?? '0.0';
+
+      const nextSelected = {
+        ...(room.selectedAttacks ?? { p1: '0.0', p2: '0.0' }),
+        [seat]: validCode,
+      };
+      const prevHands = room.selectedHands ?? {
+        p1: { left: '0.0', right: '0.0' },
+        p2: { left: '0.0', right: '0.0' },
+      };
+      const nextHands = {
+        ...prevHands,
+        [seat]: { left: validCode, right: validCode },
+      };
+      const nextReady = {
+        ...(room.readyForClash ?? { p1: false, p2: false }),
+        [seat]: true,
+      };
+
+      const actorName = seat === 'p1' ? room.hostName : room.guestName || 'Player 2';
+      const otherName = seat === 'p1' ? room.guestName || 'Player 2' : room.hostName;
+
+      if (nextReady.p1 && nextReady.p2) {
+        tx.update(roomRef, {
+          selectedAttacks: nextSelected,
+          selectedHands: nextHands,
+          readyForClash: nextReady,
+          phase: 'clash_roll',
+          turnSeat: 'p1',
+          clashRollSeat: 'p1',
+          clashRolls: { p1: {}, p2: {} },
+          lastClash: {},
+          lastActionSummary: `Stickman Arena! ${room.hostName} rolls first, then ${room.guestName || 'Player 2'}.`,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(roomRef, {
+          selectedAttacks: nextSelected,
+          selectedHands: nextHands,
+          readyForClash: nextReady,
+          lastActionSummary: `${actorName} is Ready! Waiting for ${otherName} to choose.`,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function pushRoomGameState(code: string, nextState: GameState): Promise<void> {
   const path = `rooms/${code}`;
   const isFinished = nextState.phase === 'match_over' && nextState.matchWinner !== null;
+  const roomRef = doc(db, 'rooms', code);
+  const updates = {
+    status: isFinished ? 'finished' : 'playing',
+    winnerSeat: nextState.matchWinner ?? 'none',
+    turnSeat: nextState.turnSeat,
+    phase: nextState.phase,
+    coinToss: toCoinTossPayload(nextState.coinToss),
+    roundModifier: nextState.roundModifier,
+    roundNumber: Math.max(1, Math.min(99, nextState.roundNumber)),
+    turnNumber: Math.max(1, Math.min(999, nextState.turnNumber)),
+    p1State: toPlayerPayload(nextState.players.p1),
+    p2State: toPlayerPayload(nextState.players.p2),
+    shopCompleted: nextState.shopCompleted,
+    shopSpins: nextState.shopSpins.slice(0, 6),
+    shopOffers: nextState.shopOffers.slice(0, 3),
+    selectedAttacks: nextState.selectedAttacks,
+    selectedHands: nextState.selectedHands,
+    readyForClash: nextState.readyForClash,
+    clashRollSeat: nextState.clashRollSeat,
+    clashRolls: {
+      p1: toClashRollPayload(nextState.clashRolls.p1),
+      p2: toClashRollPayload(nextState.clashRolls.p2),
+    },
+    lastActionSummary: nextState.lastActionSummary.slice(0, 300),
+    lastClash: toLastClashPayload(nextState.lastClash),
+    updatedAt: serverTimestamp(),
+  };
+
   try {
-    await updateDoc(doc(db, 'rooms', code), {
-      status: isFinished ? 'finished' : 'playing',
-      winnerSeat: nextState.matchWinner ?? 'none',
-      turnSeat: nextState.turnSeat,
-      phase: nextState.phase,
-      coinToss: toCoinTossPayload(nextState.coinToss),
-      roundModifier: nextState.roundModifier,
-      roundNumber: Math.max(1, Math.min(99, nextState.roundNumber)),
-      turnNumber: Math.max(1, Math.min(999, nextState.turnNumber)),
-      p1State: toPlayerPayload(nextState.players.p1),
-      p2State: toPlayerPayload(nextState.players.p2),
-      shopCompleted: nextState.shopCompleted,
-      shopSpins: nextState.shopSpins.slice(0, 6),
-      shopOffers: nextState.shopOffers.slice(0, 3),
-      selectedAttacks: nextState.selectedAttacks,
-      selectedHands: nextState.selectedHands,
-      readyForClash: nextState.readyForClash,
-      clashRollSeat: nextState.clashRollSeat,
-      clashRolls: {
-        p1: toClashRollPayload(nextState.clashRolls.p1),
-        p2: toClashRollPayload(nextState.clashRolls.p2),
-      },
-      lastActionSummary: nextState.lastActionSummary.slice(0, 300),
-      lastClash: toLastClashPayload(nextState.lastClash),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(roomRef, updates);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -697,8 +817,9 @@ export async function pushRoomGameState(code: string, nextState: GameState): Pro
 export async function forfeitOnlineRoom(code: string, forfeitingSeat: SeatId): Promise<void> {
   const path = `rooms/${code}`;
   const winnerSeat: SeatId = forfeitingSeat === 'p1' ? 'p2' : 'p1';
+  const roomRef = doc(db, 'rooms', code);
   try {
-    await updateDoc(doc(db, 'rooms', code), {
+    await updateDoc(roomRef, {
       status: 'finished',
       winnerSeat,
       phase: 'match_over',
@@ -712,8 +833,9 @@ export async function forfeitOnlineRoom(code: string, forfeitingSeat: SeatId): P
 
 export async function cancelWaitingRoom(code: string): Promise<void> {
   const path = `rooms/${code}`;
+  const roomRef = doc(db, 'rooms', code);
   try {
-    await deleteDoc(doc(db, 'rooms', code));
+    await deleteDoc(roomRef);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

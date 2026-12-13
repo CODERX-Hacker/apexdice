@@ -1,11 +1,14 @@
 import {
+  createUserWithEmailAndPassword,
   getRedirectResult,
   linkWithPopup,
   linkWithRedirect,
   signInAnonymously,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updateProfile,
   User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -23,8 +26,18 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import {
+  deriveGuestCredentials,
+  generateHexSalt,
+  generateQuickGuestCredentials,
+  GuestSessionState,
+  normalizeGuestUsername,
+  validateGuestPassword,
+  validateGuestUsernameInput,
+} from '../game/guestAuth';
 import {
   AccountType,
   applyMatchToProfile,
@@ -46,7 +59,79 @@ import {
 const LOCAL_PROFILE_KEY = 'apex_dice_local_guest_profile_v1';
 const LOCAL_HISTORY_KEY = 'apex_dice_local_guest_history_v1';
 const LOCAL_SESSION_FLAG = 'apex_dice_local_guest_active_v1';
+const CLOUD_GUEST_SESSION_KEY = 'apex_dice_cloud_guest_session_v1';
+const QUICK_GUEST_CREDS_KEY = 'apex_dice_quick_guest_creds_v1';
 const LOCAL_GUEST_UID = 'local_guest_duelist';
+
+export interface CloudActorIdentity {
+  uid: string;
+  displayName: string;
+  accountType: AccountType;
+  guestSecret: string | null;
+}
+
+export function getActiveGuestSession(): GuestSessionState | null {
+  try {
+    const raw = window.localStorage.getItem(CLOUD_GUEST_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GuestSessionState>;
+    if (
+      typeof parsed.uid === 'string' &&
+      /^guest_[a-z0-9_]{3,24}$/.test(parsed.uid) &&
+      typeof parsed.authSecret === 'string' &&
+      /^[a-f0-9]{64}$/.test(parsed.authSecret) &&
+      typeof parsed.username === 'string' &&
+      typeof parsed.usernameKey === 'string'
+    ) {
+      return {
+        uid: parsed.uid,
+        username: parsed.username,
+        usernameKey: parsed.usernameKey,
+        authSecret: parsed.authSecret,
+        authMode: 'firestore_guest',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveActiveGuestSession(session: GuestSessionState | null): void {
+  try {
+    if (session) {
+      window.localStorage.setItem(CLOUD_GUEST_SESSION_KEY, JSON.stringify(session));
+    } else {
+      window.localStorage.removeItem(CLOUD_GUEST_SESSION_KEY);
+    }
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+export function getActiveActorIdentity(user: User | null): CloudActorIdentity | null {
+  if (user) {
+    return {
+      uid: user.uid,
+      displayName:
+        user.displayName?.split(' ')[0] ||
+        user.displayName ||
+        (user.isAnonymous ? `Guest_${user.uid.slice(0, 4).toUpperCase()}` : 'Duelist'),
+      accountType: user.isAnonymous || user.email?.endsWith('@guest.apexdice.app') ? 'guest' : 'google',
+      guestSecret: null,
+    };
+  }
+  const guest = getActiveGuestSession();
+  if (guest) {
+    return {
+      uid: guest.uid,
+      displayName: guest.username,
+      accountType: 'guest',
+      guestSecret: guest.authSecret,
+    };
+  }
+  return null;
+}
 
 function readLocalProfile(): PlayerProfile | null {
   try {
@@ -233,7 +318,8 @@ async function runLoadOrCreateCloudProfile(
 ): Promise<PlayerProfile> {
   const path = `profiles/${user.uid}`;
   const ref = doc(db, 'profiles', user.uid);
-  const accountType: AccountType = user.isAnonymous ? 'guest' : 'google';
+  const isPasswordGuest = Boolean(user.email?.endsWith('@guest.apexdice.app'));
+  const accountType: AccountType = user.isAnonymous || isPasswordGuest ? 'guest' : 'google';
 
   let snap;
   try {
@@ -244,8 +330,7 @@ async function runLoadOrCreateCloudProfile(
 
   if (snap.exists()) {
     const loaded = docToProfile(snap.data() as Record<string, unknown>, user.uid);
-    // If the user upgraded from anonymous guest -> Google account, update accountType cleanly
-    if (loaded.accountType !== accountType && !user.isAnonymous) {
+    if (loaded.accountType !== accountType && accountType === 'google') {
       const upgraded: PlayerProfile = {
         ...loaded,
         accountType: 'google',
@@ -273,6 +358,8 @@ async function runLoadOrCreateCloudProfile(
       ? seedFromGuest.displayName
       : user.isAnonymous
       ? `Guest_${user.uid.slice(0, 4).toUpperCase()}`
+      : isPasswordGuest
+      ? user.displayName || user.email?.split('@')[0] || 'Guest Duelist'
       : user.displayName?.split(' ')[0] || user.displayName || 'Arena Duelist';
 
   const fresh: PlayerProfile = seedFromGuest
@@ -299,7 +386,6 @@ async function runLoadOrCreateCloudProfile(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    // If another tab or auth callback just created this doc concurrently, read it back cleanly
     try {
       const retrySnap = await getDoc(ref);
       if (retrySnap.exists()) {
@@ -314,43 +400,349 @@ async function runLoadOrCreateCloudProfile(
   return fresh;
 }
 
+export async function loadCloudGuestProfile(session: GuestSessionState): Promise<PlayerProfile | null> {
+  const ref = doc(db, 'profiles', session.uid);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return docToProfile(snap.data() as Record<string, unknown>, session.uid);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export interface GuestPasswordAuthResult {
+  profile: PlayerProfile;
+  guestSession: GuestSessionState | null;
+  mode: 'firebase_password' | 'firestore_guest';
+}
+
+export async function registerGuestWithPassword(
+  rawUsername: string,
+  password: string,
+  seedFromLocal?: PlayerProfile | null,
+): Promise<GuestPasswordAuthResult> {
+  const userErr = validateGuestUsernameInput(rawUsername);
+  if (userErr) throw new Error(userErr);
+  const passErr = validateGuestPassword(password);
+  if (passErr) throw new Error(passErr);
+
+  const norm = normalizeGuestUsername(rawUsername);
+  if (!norm) {
+    throw new Error('Username must be 3 to 24 letters, numbers, or underscores.');
+  }
+
+  // Check if username is already registered in Firestore guestAccounts
+  const guestAccountRef = doc(db, 'guestAccounts', norm.usernameKey);
+  const existingAccountSnap = await getDoc(guestAccountRef).catch(() => null);
+  if (existingAccountSnap?.exists()) {
+    throw new Error(
+      `Guest username "${norm.username}" already exists. Switch to Sign In or choose another username.`,
+    );
+  }
+
+  // Try Firebase Email/Password Auth first if enabled in Firebase Console
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, norm.syntheticEmail, password);
+    await updateProfile(cred.user, { displayName: norm.username }).catch(() => {});
+    saveActiveGuestSession(null);
+    setLocalGuestSessionFlag(false);
+    const loaded = await loadOrCreateCloudProfile(cred.user, {
+      ...(seedFromLocal ?? createDefaultProfile({ uid: cred.user.uid, displayName: norm.username, accountType: 'guest' })),
+      displayName: norm.username,
+      accountType: 'guest',
+    });
+    return { profile: loaded, guestSession: null, mode: 'firebase_password' };
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (code === 'auth/email-already-in-use') {
+      throw new Error(
+        `Guest username "${norm.username}" already exists. Switch to Sign In or choose another username.`,
+      );
+    }
+    if (
+      code !== 'auth/operation-not-allowed' &&
+      code !== 'auth/admin-restricted-operation' &&
+      code !== 'auth/unauthorized-domain'
+    ) {
+      throw err;
+    }
+  }
+
+  // Fallback: Create PBKDF2-protected Guest Account + Profile directly in Firebase Firestore
+  if (auth.currentUser) {
+    await signOut(auth).catch(() => {});
+  }
+  const salt = generateHexSalt(16);
+  const { passwordHash, authSecret } = await deriveGuestCredentials(password, salt);
+
+  const seed = seedFromLocal && seedFromLocal.matchesPlayed > 0 ? seedFromLocal : null;
+  const fresh: PlayerProfile = seed
+    ? {
+        ...seed,
+        uid: norm.uid,
+        accountType: 'guest',
+        isPublic: true,
+        displayName: norm.username,
+      }
+    : createDefaultProfile({
+        uid: norm.uid,
+        displayName: norm.username,
+        accountType: 'guest',
+        avatarId: 'dice',
+      });
+
+  const safeFields = toFirestoreProfileFields(fresh);
+  const { isBanned: _b, banReason: _br, adminNote: _an, ...createFields } = safeFields;
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(guestAccountRef, {
+      usernameKey: norm.usernameKey,
+      username: norm.username,
+      uid: norm.uid,
+      salt,
+      passwordHash,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'guestSecrets', norm.uid), {
+      uid: norm.uid,
+      secret: authSecret,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'guestProofs', norm.uid), {
+      uid: norm.uid,
+      secret: authSecret,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'profiles', norm.uid), {
+      ...createFields,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `guestAccounts/${norm.usernameKey}`);
+  }
+
+  const session: GuestSessionState = {
+    uid: norm.uid,
+    username: norm.username,
+    usernameKey: norm.usernameKey,
+    authSecret,
+    authMode: 'firestore_guest',
+  };
+  saveActiveGuestSession(session);
+  setLocalGuestSessionFlag(false);
+  return { profile: fresh, guestSession: session, mode: 'firestore_guest' };
+}
+
+export async function loginGuestWithPassword(
+  rawUsername: string,
+  password: string,
+): Promise<GuestPasswordAuthResult> {
+  const userErr = validateGuestUsernameInput(rawUsername);
+  if (userErr) throw new Error(userErr);
+  const passErr = validateGuestPassword(password);
+  if (passErr) throw new Error(passErr);
+
+  const norm = normalizeGuestUsername(rawUsername);
+  if (!norm) {
+    throw new Error('Username must be 3 to 24 letters, numbers, or underscores.');
+  }
+
+  // 1. Check Firestore guestAccounts first
+  const guestAccountRef = doc(db, 'guestAccounts', norm.usernameKey);
+  const accountSnap = await getDoc(guestAccountRef).catch(() => null);
+  if (accountSnap && accountSnap.exists()) {
+    const data = accountSnap.data() as {
+      username: string;
+      usernameKey: string;
+      uid: string;
+      salt: string;
+      passwordHash: string;
+    };
+    const { passwordHash, authSecret } = await deriveGuestCredentials(password, data.salt);
+    if (passwordHash !== data.passwordHash) {
+      throw new Error(`Incorrect password for guest "${data.username}".`);
+    }
+
+    if (auth.currentUser) {
+      await signOut(auth).catch(() => {});
+    }
+    const session: GuestSessionState = {
+      uid: data.uid,
+      username: data.username,
+      usernameKey: data.usernameKey,
+      authSecret,
+      authMode: 'firestore_guest',
+    };
+    saveActiveGuestSession(session);
+    setLocalGuestSessionFlag(false);
+
+    const profileRef = doc(db, 'profiles', data.uid);
+    const profSnap = await getDoc(profileRef).catch(() => null);
+    if (profSnap && profSnap.exists()) {
+      const loaded = docToProfile(profSnap.data() as Record<string, unknown>, data.uid);
+      return { profile: loaded, guestSession: session, mode: 'firestore_guest' };
+    }
+
+    // Re-create missing profile atomically if admin wiped profile only
+    const fresh = createDefaultProfile({
+      uid: data.uid,
+      displayName: data.username,
+      accountType: 'guest',
+      avatarId: 'dice',
+    });
+    const safeFields = toFirestoreProfileFields(fresh);
+    const { isBanned: _b, banReason: _br, adminNote: _an, ...createFields } = safeFields;
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'guestProofs', data.uid), {
+      uid: data.uid,
+      secret: authSecret,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(profileRef, {
+      ...createFields,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { profile: fresh, guestSession: session, mode: 'firestore_guest' };
+  }
+
+  // 2. Otherwise try Firebase Auth Email/Password
+  try {
+    const cred = await signInWithEmailAndPassword(auth, norm.syntheticEmail, password);
+    saveActiveGuestSession(null);
+    setLocalGuestSessionFlag(false);
+    const loaded = await loadOrCreateCloudProfile(cred.user);
+    return { profile: loaded, guestSession: null, mode: 'firebase_password' };
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+      throw new Error(`Incorrect password or unknown guest username "${norm.username}".`);
+    }
+    if (
+      code === 'auth/user-not-found' ||
+      code === 'auth/operation-not-allowed' ||
+      code === 'auth/admin-restricted-operation'
+    ) {
+      throw new Error(
+        `Guest account "${norm.username}" was not found. Use "Create Guest" to register it.`,
+      );
+    }
+    throw err;
+  }
+}
+
 export interface GuestSignInResult {
   mode: 'cloud_guest' | 'local_guest';
   anonymousAuthDisabled: boolean;
   profile: PlayerProfile;
+  guestSession: GuestSessionState | null;
 }
 
 export async function signInAsGuest(): Promise<GuestSignInResult> {
-  // Attempt real Firebase Anonymous Auth so Guest accounts register in Firebase & Admin Panel.
-  // If Anonymous Auth is disabled in Firebase Console, fall back smoothly to Local Guest Mode.
+  // 1. Reuse existing Firestore guest session if already saved
+  const existingSession = getActiveGuestSession();
+  if (existingSession) {
+    const existingProfile = await loadCloudGuestProfile(existingSession);
+    if (existingProfile) {
+      return {
+        mode: 'cloud_guest',
+        anonymousAuthDisabled: false,
+        profile: existingProfile,
+        guestSession: existingSession,
+      };
+    }
+  }
+
+  // 2. Try Firebase Anonymous Auth if enabled in Console
   try {
     const cloudGuest = await tryCloudAnonymousSync();
     return {
       mode: 'cloud_guest',
       anonymousAuthDisabled: false,
       profile: cloudGuest,
+      guestSession: null,
     };
   } catch (err) {
     const code = (err as { code?: string })?.code ?? '';
     if (
-      code === 'auth/admin-restricted-operation' ||
-      code === 'auth/operation-not-allowed' ||
-      code === 'auth/unauthorized-domain'
+      code !== 'auth/admin-restricted-operation' &&
+      code !== 'auth/operation-not-allowed' &&
+      code !== 'auth/unauthorized-domain'
     ) {
-      setLocalGuestSessionFlag(true);
-      const localProfile = getOrCreateLocalGuestProfile();
-      return {
-        mode: 'local_guest',
-        anonymousAuthDisabled: true,
-        profile: localProfile,
-      };
+      throw err;
     }
-    throw err;
+  }
+
+  // 3. Auto-provision or resume a persistent Firebase Guest account in Firestore
+  try {
+    let savedCreds: { username: string; password: string } | null = null;
+    try {
+      const raw = window.localStorage.getItem(QUICK_GUEST_CREDS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { username?: string; password?: string };
+        if (parsed.username && parsed.password) {
+          savedCreds = { username: parsed.username, password: parsed.password };
+        }
+      }
+    } catch {
+      savedCreds = null;
+    }
+
+    if (savedCreds) {
+      try {
+        const res = await loginGuestWithPassword(savedCreds.username, savedCreds.password);
+        return {
+          mode: 'cloud_guest',
+          anonymousAuthDisabled: false,
+          profile: res.profile,
+          guestSession: res.guestSession,
+        };
+      } catch {
+        // Account removed by admin; generate a fresh one below
+      }
+    }
+
+    const freshCreds = generateQuickGuestCredentials();
+    const localSeed = readLocalProfile();
+    const res = await registerGuestWithPassword(
+      freshCreds.username,
+      freshCreds.password,
+      localSeed && localSeed.matchesPlayed > 0 ? localSeed : null,
+    );
+    try {
+      window.localStorage.setItem(QUICK_GUEST_CREDS_KEY, JSON.stringify(freshCreds));
+    } catch {
+      // Ignore storage errors
+    }
+    return {
+      mode: 'cloud_guest',
+      anonymousAuthDisabled: false,
+      profile: res.profile,
+      guestSession: res.guestSession,
+    };
+  } catch {
+    setLocalGuestSessionFlag(true);
+    const localProfile = getOrCreateLocalGuestProfile();
+    return {
+      mode: 'local_guest',
+      anonymousAuthDisabled: true,
+      profile: localProfile,
+      guestSession: null,
+    };
   }
 }
 
 export async function tryCloudAnonymousSync(): Promise<PlayerProfile> {
   const cred = await signInAnonymously(auth);
+  saveActiveGuestSession(null);
   setLocalGuestSessionFlag(false);
   const localSeed = readLocalProfile();
   return loadOrCreateCloudProfile(
@@ -378,13 +770,13 @@ export function formatGoogleAuthError(error: unknown, hostnameOverride?: string)
     (typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : 'this domain');
 
   if (code === 'auth/unauthorized-domain') {
-    return `Domain "${host}" is not authorized for Google Sign-In yet. Add "${host}" in Firebase Console → Project "${firebaseConfig.projectId}" → Authentication → Settings → Authorized domains, or click "Play as Guest" to play immediately.`;
+    return `Domain "${host}" is not authorized for Google Sign-In yet. Add "${host}" in Firebase Console → Project "${firebaseConfig.projectId}" → Authentication → Settings → Authorized domains, or sign in with a Guest Username & Password.`;
   }
   if (code === 'auth/operation-not-allowed') {
     return `Google Sign-In is disabled in Firebase Console. Enable Google under Authentication → Sign-in method for project "${firebaseConfig.projectId}".`;
   }
   if (code === 'auth/popup-blocked') {
-    return 'Sign-in popup was blocked by your browser. Please allow popups for this site or try again.';
+    return 'Sign-in popup was blocked by your browser. Please allow popups for this site or use Guest Username & Password.';
   }
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
     return 'Google Sign-In was canceled before completing.';
@@ -403,7 +795,7 @@ export function formatGoogleAuthError(error: unknown, hostnameOverride?: string)
     }
     return error.message;
   }
-  return 'Unable to complete Google Sign-In right now. You can use "Play as Guest" anytime.';
+  return 'Unable to complete Google Sign-In right now. You can use Guest Username & Password anytime.';
 }
 
 export async function resolveGoogleRedirectResult(
@@ -411,6 +803,7 @@ export async function resolveGoogleRedirectResult(
 ): Promise<PlayerProfile | null> {
   const res = await getRedirectResult(auth);
   if (!res?.user) return null;
+  saveActiveGuestSession(null);
   setLocalGuestSessionFlag(false);
   return loadOrCreateCloudProfile(
     res.user,
@@ -427,6 +820,7 @@ export async function signInWithGoogleAccount(
 ): Promise<PlayerProfile> {
   try {
     const cred = await signInWithPopup(auth, googleProvider);
+    saveActiveGuestSession(null);
     setLocalGuestSessionFlag(false);
     return loadOrCreateCloudProfile(
       cred.user,
@@ -454,6 +848,7 @@ export async function upgradeGuestToGoogle(
   if (cur && cur.isAnonymous) {
     try {
       const linked = await linkWithPopup(cur, googleProvider);
+      saveActiveGuestSession(null);
       setLocalGuestSessionFlag(false);
       return loadOrCreateCloudProfile(linked.user, currentGuestProfile);
     } catch (error) {
@@ -477,6 +872,7 @@ export async function upgradeGuestToGoogle(
 }
 
 export async function signOutAccount(): Promise<void> {
+  saveActiveGuestSession(null);
   setLocalGuestSessionFlag(false);
   if (auth.currentUser) {
     await signOut(auth);
@@ -495,19 +891,38 @@ export async function updateProfileIdentity(
     avatarId: sanitizeAvatarId(updates.avatarId),
   };
 
-  if (profile.uid === LOCAL_GUEST_UID || !user) {
+  const guestSession = getActiveGuestSession();
+  const isGuestCloud = !user && guestSession && guestSession.uid === profile.uid;
+
+  if (profile.uid === LOCAL_GUEST_UID || (!user && !isGuestCloud)) {
     writeLocalProfile(next);
     return next;
   }
 
   const path = `profiles/${profile.uid}`;
   try {
-    await updateDoc(doc(db, 'profiles', profile.uid), {
-      displayName: next.displayName,
-      titleTag: next.titleTag,
-      avatarId: next.avatarId,
-      updatedAt: serverTimestamp(),
-    });
+    if (isGuestCloud && guestSession) {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'guestProofs', guestSession.uid), {
+        uid: guestSession.uid,
+        secret: guestSession.authSecret,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'profiles', profile.uid), {
+        displayName: next.displayName,
+        titleTag: next.titleTag,
+        avatarId: next.avatarId,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } else {
+      await updateDoc(doc(db, 'profiles', profile.uid), {
+        displayName: next.displayName,
+        titleTag: next.titleTag,
+        avatarId: next.avatarId,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -521,7 +936,10 @@ export async function recordMatchOutcomeToProfile(
 ): Promise<AppliedMatchResult> {
   const applied = applyMatchToProfile(profile, payload);
 
-  if (profile.uid === LOCAL_GUEST_UID || !user) {
+  const guestSession = getActiveGuestSession();
+  const isGuestCloud = !user && guestSession && guestSession.uid === profile.uid;
+
+  if (profile.uid === LOCAL_GUEST_UID || (!user && !isGuestCloud)) {
     writeLocalProfile(applied.nextProfile);
     const prevHist = readLocalHistory();
     writeLocalHistory([applied.historyEntry, ...prevHist]);
@@ -529,51 +947,75 @@ export async function recordMatchOutcomeToProfile(
   }
 
   const profilePath = `profiles/${profile.uid}`;
+  const matchPath = `profiles/${profile.uid}/matches/${applied.historyEntry.matchId}`;
   const fields = toFirestoreProfileFields(applied.nextProfile);
+
+  const profileUpdates = {
+    rating: fields.rating,
+    matchesPlayed: fields.matchesPlayed,
+    matchesWon: fields.matchesWon,
+    matchesLost: fields.matchesLost,
+    kills: fields.kills,
+    deaths: fields.deaths,
+    clashesPlayed: fields.clashesPlayed,
+    clashesWon: fields.clashesWon,
+    clashesParried: fields.clashesParried,
+    totalDamageDealt: fields.totalDamageDealt,
+    totalDamageBlocked: fields.totalDamageBlocked,
+    totalHealed: fields.totalHealed,
+    biggestRoll: fields.biggestRoll,
+    bestWinStreak: fields.bestWinStreak,
+    currentWinStreak: fields.currentWinStreak,
+    coinTossWins: fields.coinTossWins,
+    coinTossTotal: fields.coinTossTotal,
+    favoriteSkill: fields.favoriteSkill,
+    unlockedBadges: fields.unlockedBadges,
+    updatedAt: serverTimestamp(),
+  };
+
+  const matchPayload = {
+    matchId: applied.historyEntry.matchId,
+    ownerUid: profile.uid,
+    mode: applied.historyEntry.mode,
+    opponentName: applied.historyEntry.opponentName,
+    won: applied.historyEntry.won,
+    kills: applied.historyEntry.kills,
+    deaths: applied.historyEntry.deaths,
+    damageDealt: applied.historyEntry.damageDealt,
+    damageBlocked: applied.historyEntry.damageBlocked,
+    biggestRoll: applied.historyEntry.biggestRoll,
+    ratingAfter: applied.historyEntry.ratingAfter,
+    ratingDelta: applied.historyEntry.ratingDelta,
+    createdAt: serverTimestamp(),
+  };
+
   try {
-    await updateDoc(doc(db, 'profiles', profile.uid), {
-      rating: fields.rating,
-      matchesPlayed: fields.matchesPlayed,
-      matchesWon: fields.matchesWon,
-      matchesLost: fields.matchesLost,
-      kills: fields.kills,
-      deaths: fields.deaths,
-      clashesPlayed: fields.clashesPlayed,
-      clashesWon: fields.clashesWon,
-      clashesParried: fields.clashesParried,
-      totalDamageDealt: fields.totalDamageDealt,
-      totalDamageBlocked: fields.totalDamageBlocked,
-      totalHealed: fields.totalHealed,
-      biggestRoll: fields.biggestRoll,
-      bestWinStreak: fields.bestWinStreak,
-      currentWinStreak: fields.currentWinStreak,
-      coinTossWins: fields.coinTossWins,
-      coinTossTotal: fields.coinTossTotal,
-      favoriteSkill: fields.favoriteSkill,
-      unlockedBadges: fields.unlockedBadges,
-      updatedAt: serverTimestamp(),
-    });
+    if (isGuestCloud && guestSession) {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'guestProofs', guestSession.uid), {
+        uid: guestSession.uid,
+        secret: guestSession.authSecret,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'profiles', profile.uid), profileUpdates);
+      batch.set(
+        doc(db, 'profiles', profile.uid, 'matches', applied.historyEntry.matchId),
+        matchPayload,
+      );
+      await batch.commit();
+      return applied;
+    }
+
+    await updateDoc(doc(db, 'profiles', profile.uid), profileUpdates);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, profilePath);
   }
 
-  const matchPath = `profiles/${profile.uid}/matches/${applied.historyEntry.matchId}`;
   try {
-    await setDoc(doc(db, 'profiles', profile.uid, 'matches', applied.historyEntry.matchId), {
-      matchId: applied.historyEntry.matchId,
-      ownerUid: profile.uid,
-      mode: applied.historyEntry.mode,
-      opponentName: applied.historyEntry.opponentName,
-      won: applied.historyEntry.won,
-      kills: applied.historyEntry.kills,
-      deaths: applied.historyEntry.deaths,
-      damageDealt: applied.historyEntry.damageDealt,
-      damageBlocked: applied.historyEntry.damageBlocked,
-      biggestRoll: applied.historyEntry.biggestRoll,
-      ratingAfter: applied.historyEntry.ratingAfter,
-      ratingDelta: applied.historyEntry.ratingDelta,
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'profiles', profile.uid, 'matches', applied.historyEntry.matchId),
+      matchPayload,
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, matchPath);
   }
@@ -585,7 +1027,10 @@ export async function fetchRecentMatches(
   profile: PlayerProfile,
   user: User | null,
 ): Promise<MatchHistoryEntry[]> {
-  if (profile.uid === LOCAL_GUEST_UID || !user) {
+  const guestSession = getActiveGuestSession();
+  const isGuestCloud = !user && guestSession && guestSession.uid === profile.uid;
+
+  if (profile.uid === LOCAL_GUEST_UID || (!user && !isGuestCloud)) {
     return readLocalHistory();
   }
 
@@ -624,12 +1069,9 @@ export async function fetchRecentMatches(
 }
 
 export async function fetchArenaLeaderboard(
-  user: User | null,
+  _user: User | null,
   activeProfile: PlayerProfile | null,
 ): Promise<PlayerProfile[]> {
-  if (!user) {
-    return mergeLeaderboardEntries([], activeProfile);
-  }
   const path = 'profiles';
   try {
     const q = query(
@@ -654,13 +1096,32 @@ export async function updateProfilePresence(
   user: User | null,
   mode: string,
 ): Promise<void> {
-  if (!profile || !user || profile.uid === LOCAL_GUEST_UID || profile.isBanned) return;
+  if (!profile || profile.uid === LOCAL_GUEST_UID || profile.isBanned) return;
+  const guestSession = getActiveGuestSession();
+  const isGuestCloud = !user && guestSession && guestSession.uid === profile.uid;
+  if (!user && !isGuestCloud) return;
+
   try {
-    await updateDoc(doc(db, 'profiles', profile.uid), {
-      lastSeenMs: Date.now(),
-      lastMode: mode.slice(0, 32) || 'lobby',
-      updatedAt: serverTimestamp(),
-    });
+    if (isGuestCloud && guestSession) {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'guestProofs', guestSession.uid), {
+        uid: guestSession.uid,
+        secret: guestSession.authSecret,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'profiles', profile.uid), {
+        lastSeenMs: Date.now(),
+        lastMode: mode.slice(0, 32) || 'lobby',
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } else {
+      await updateDoc(doc(db, 'profiles', profile.uid), {
+        lastSeenMs: Date.now(),
+        lastMode: mode.slice(0, 32) || 'lobby',
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch {
     // Non-blocking presence update
   }
@@ -723,6 +1184,14 @@ export async function deletePlayerProfileAdmin(targetUid: string): Promise<void>
   const path = `profiles/${targetUid}`;
   try {
     await deleteDoc(doc(db, 'profiles', targetUid));
+    if (targetUid.startsWith('guest_')) {
+      const usernameKey = targetUid.slice('guest_'.length);
+      await Promise.all([
+        deleteDoc(doc(db, 'guestAccounts', usernameKey)).catch(() => {}),
+        deleteDoc(doc(db, 'guestSecrets', targetUid)).catch(() => {}),
+        deleteDoc(doc(db, 'guestProofs', targetUid)).catch(() => {}),
+      ]);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
