@@ -1129,8 +1129,22 @@ export function finalizeClashFromRolls(
     if (diff <= 1) {
       winnerSeat = 'tie';
       isSwordTie = true;
-      damageDealt = 0;
-      summary = `Clash Parried! ${p1.name} rolled ${p1Roll.rawDamage} vs ${p2.name} rolled ${p2Roll.rawDamage} (diff ${diff} < 2) → No damage!`;
+      if (p1Spec.attackClass === 'Overwhelm' && p1Roll.rawDamage >= p2Roll.rawDamage) {
+        damageDealt = 2;
+        p2Hp = Math.max(0, p2Hp - 2);
+        p2HpLost = 2;
+        classTriggered = 'Overwhelm';
+        summary = `Clash Parried Draw! ${p1.name}'s Overwhelm cuts through for 2 chip DMG to ${p2.name} (${p1Roll.rawDamage} vs ${p2Roll.rawDamage})!`;
+      } else if (p2Spec.attackClass === 'Overwhelm' && p2Roll.rawDamage >= p1Roll.rawDamage) {
+        damageDealt = 2;
+        p1Hp = Math.max(0, p1Hp - 2);
+        p1HpLost = 2;
+        classTriggered = 'Overwhelm';
+        summary = `Clash Parried Draw! ${p2.name}'s Overwhelm cuts through for 2 chip DMG to ${p1.name} (${p2Roll.rawDamage} vs ${p1Roll.rawDamage})!`;
+      } else {
+        damageDealt = 0;
+        summary = `Clash Parried! ${p1.name} rolled ${p1Roll.rawDamage} vs ${p2.name} rolled ${p2Roll.rawDamage} (diff ${diff} < 2) → No damage!`;
+      }
     } else if (p1Roll.rawDamage > p2Roll.rawDamage) {
       winnerSeat = 'p1';
       p1Streak = p1.streak + 1;
