@@ -27,6 +27,13 @@ import {
 } from 'lucide-react';
 import { auth } from './firebase';
 import { createLogoTapState, registerLogoTap } from './game/adminGate';
+import {
+  adminBuildInstantFinisherState,
+  applyOfflineAdminCombatCheats,
+  buildForcedDiceRng,
+  DEFAULT_OFFLINE_ADMIN_CHEATS,
+  OfflineAdminCheats,
+} from './game/adminSandbox';
 import { DEFAULT_MATCH_CONFIG, getRoundModifier } from './game/catalog';
 import { GuestSessionState } from './game/guestAuth';
 import {
@@ -34,8 +41,10 @@ import {
   ArenaGlobalConfig,
   AvatarId,
   DEFAULT_ARENA_GLOBAL_CONFIG,
+  FinalKoId,
   formatKdRatio,
   getCharmSpec,
+  getFinalKoSpec,
   isFirebaseAdminUser,
   MatchHistoryEntry,
   NameStyleId,
@@ -60,6 +69,7 @@ import {
   signInWithGoogleAccount,
   signOutAccount,
   updateEquippedCharm,
+  updateEquippedFinalKo,
   updateProfileIdentity,
   updateProfilePresence,
   upgradeGuestToGoogle,
@@ -82,6 +92,8 @@ import {
   toggleActiveSkill,
   upgradeOwnedAttack,
 } from './game/engine';
+import { resolveFinalKoDirection, resolveFinalKoMoveId } from './game/finalKoRenderer';
+import { cycleMicMode, MicMode } from './game/proximityAudio';
 import { chooseAiAttack, getCoachAdvice, runAiShopTurn } from './game/ai';
 import {
   AiDifficulty,
@@ -104,6 +116,10 @@ import {
   roomToGameState,
   subscribeToRoom,
 } from './services/roomService';
+import {
+  ProximityVoiceController,
+  VoiceTelemetrySnapshot,
+} from './services/proximityVoiceService';
 import { soundFx } from './utils/sound';
 import { TitleScreen } from './components/TitleScreen';
 import { CoinToss3D } from './components/CoinToss3D';
@@ -111,11 +127,13 @@ import { ShopScreen } from './components/ShopScreen';
 import { QuadrantBoard } from './components/PlayerQuadrant';
 import { BattleBar } from './components/ShopAndDiceDock';
 import { StickFigureClashCanvas } from './components/StickFigureClashCanvas';
+import { VoiceAudioHud } from './components/VoiceAudioHud';
 import { GuidebookModal } from './components/GuidebookModal';
 import { CustomMatchModal } from './components/CustomMatchModal';
 import { OnlineRoomModal, WaitingLobbyBanner } from './components/OnlineRoomModal';
 import { ProfileModal } from './components/ProfileModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
+import { OfflineAdminSandboxModal } from './components/OfflineAdminSandboxModal';
 import { GuestAuthModal } from './components/GuestAuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
@@ -133,6 +151,11 @@ function ApexDiceApp() {
   const [onlineOpen, setOnlineOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [adminGateUnlocked, setAdminGateUnlocked] = useState(false);
+  const [offlineSandboxOpen, setOfflineSandboxOpen] = useState(false);
+  const [offlineAdminCheats, setOfflineAdminCheats] = useState<OfflineAdminCheats>(
+    DEFAULT_OFFLINE_ADMIN_CHEATS,
+  );
   const [guestAuthOpen, setGuestAuthOpen] = useState(false);
   const [guestAuthMode, setGuestAuthMode] = useState<'register' | 'login'>('register');
   const [profileTab, setProfileTab] = useState<'overview' | 'leaderboard'>('overview');
@@ -147,6 +170,7 @@ function ApexDiceApp() {
     clash: ClashOutcome;
     isKoBlow: boolean;
     isMatchOver: boolean;
+    immediateFinalKo?: boolean;
   } | null>(null);
   const [hitSeat, setHitSeat] = useState<SeatId | null>(null);
 
@@ -171,17 +195,121 @@ function ApexDiceApp() {
   const [roomStatus, setRoomStatus] = useState<OnlineRoomData['status'] | null>(null);
   const [onlineNotice, setOnlineNotice] = useState('');
 
+  // Proximity Voice Chat & Dual-Button Audio HUD state
+  const [micMode, setMicMode] = useState<MicMode>('muted');
+  const [pttPressed, setPttPressed] = useState(false);
+  const [deafened, setDeafened] = useState(false);
+  const [isFinalKoCinemaActive, setIsFinalKoCinemaActive] = useState(false);
+  const [voiceSnap, setVoiceSnap] = useState<VoiceTelemetrySnapshot>({
+    localSpeaking: false,
+    remoteSpeaking: false,
+    micPermission: 'idle',
+    peerConnected: false,
+  });
+  const voiceControllerRef = useRef<ProximityVoiceController | null>(null);
+
   const animTimerRef = useRef<number | null>(null);
   const headerLogoTapRef = useRef(createLogoTapState());
   const lastAnimatedClashKeyRef = useRef<string>('');
+  const gameStateRef = useRef<GameState>(gameState);
+  gameStateRef.current = gameState;
+  const activeClashOverlayRef = useRef(activeClashOverlay);
+  activeClashOverlayRef.current = activeClashOverlay;
   const matchSessionIdRef = useRef<string>(`m_${Date.now().toString(36)}`);
   const recordedMatchIdRef = useRef<string>('');
 
   const isAdmin = isFirebaseAdminUser(user);
+  const canUseOfflineAdmin =
+    gameState.mode !== 'online' &&
+    (isAdmin || profile?.role === 'admin' || adminGateUnlocked);
 
   useEffect(() => {
     document.body.dataset.state = screen;
   }, [screen]);
+
+  // Lifecycle for Proximity Voice Controller
+  useEffect(() => {
+    const controller = new ProximityVoiceController();
+    voiceControllerRef.current = controller;
+    const unsub = controller.subscribe(setVoiceSnap);
+    return () => {
+      unsub();
+      controller.dispose();
+      voiceControllerRef.current = null;
+    };
+  }, []);
+
+  // Push Mic/PTT/Deafen HUD controls into the voice controller
+  useEffect(() => {
+    void voiceControllerRef.current?.setVoiceControls(micMode, pttPressed, deafened);
+  }, [deafened, micMode, pttPressed]);
+
+  // Bind Push-to-Talk (hold V) when in PTT mode during active gameplay
+  useEffect(() => {
+    if (screen !== 'playing' || micMode !== 'ptt') {
+      setPttPressed(false);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (e.key === 'v' || e.key === 'V') {
+        setPttPressed(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'v' || e.key === 'V') {
+        setPttPressed(false);
+      }
+    };
+    const onBlur = () => setPttPressed(false);
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      setPttPressed(false);
+    };
+  }, [micMode, screen]);
+
+  // Connect WebRTC proximity voice signaling for live online rooms
+  useEffect(() => {
+    const controller = voiceControllerRef.current;
+    if (!controller) return;
+    if (
+      screen === 'playing' &&
+      gameState.mode === 'online' &&
+      activeRoomCode &&
+      myOnlineSeat &&
+      roomStatus === 'playing'
+    ) {
+      controller.connectOnlineRoom(activeRoomCode, myOnlineSeat);
+      return () => {
+        controller.disconnectOnlineRoom();
+      };
+    }
+    controller.disconnectOnlineRoom();
+    return undefined;
+  }, [activeRoomCode, gameState.mode, myOnlineSeat, roomStatus, screen]);
+
+  const handleStickmanDistanceChange = useCallback(
+    (distanceNorm: number, relativeHorizontal: number) => {
+      voiceControllerRef.current?.setStickmanDistance(distanceNorm, relativeHorizontal);
+    },
+    [],
+  );
+
+  const p1Speaking =
+    gameState.mode === 'online' && myOnlineSeat === 'p2'
+      ? voiceSnap.remoteSpeaking
+      : voiceSnap.localSpeaking;
+  const p2Speaking =
+    gameState.mode === 'online' && myOnlineSeat === 'p2'
+      ? voiceSnap.localSpeaking
+      : voiceSnap.remoteSpeaking;
 
   // Load global arena config (banner, maintenance mode, default match tuning)
   useEffect(() => {
@@ -408,8 +536,9 @@ function ApexDiceApp() {
       if (!profile) return;
       const updated = await updateProfileIdentity(profile, user, updates);
       setProfile(updated);
-      const board = await fetchArenaLeaderboard(user, updated);
-      setLeaderboard(board);
+      void fetchArenaLeaderboard(user, updated)
+        .then((board) => setLeaderboard(board))
+        .catch(() => {});
     },
     [profile, user],
   );
@@ -419,8 +548,21 @@ function ApexDiceApp() {
       if (!profile) return;
       const updated = await updateEquippedCharm(profile, user, charmId);
       setProfile(updated);
-      const board = await fetchArenaLeaderboard(user, updated);
-      setLeaderboard(board);
+      void fetchArenaLeaderboard(user, updated)
+        .then((board) => setLeaderboard(board))
+        .catch(() => {});
+    },
+    [profile, user],
+  );
+
+  const handleSelectFinalKo = useCallback(
+    async (finalKoId: string | null) => {
+      if (!profile) return;
+      const updated = await updateEquippedFinalKo(profile, user, finalKoId);
+      setProfile(updated);
+      void fetchArenaLeaderboard(user, updated)
+        .then((board) => setLeaderboard(board))
+        .catch(() => {});
     },
     [profile, user],
   );
@@ -434,6 +576,34 @@ function ApexDiceApp() {
     () => (globalConfig.charmsEnabled ? getCharmSpec(profile?.equippedCharmId) : null),
     [globalConfig.charmsEnabled, profile?.equippedCharmId],
   );
+  const activeFinalKoSpec = useMemo(
+    () => getFinalKoSpec(profile?.equippedFinalKoId),
+    [profile?.equippedFinalKoId],
+  );
+  const resolvedProfileName = useMemo(
+    () =>
+      profile?.displayName?.trim() ||
+      guestSession?.username?.trim() ||
+      user?.displayName?.split(' ')[0]?.trim() ||
+      '',
+    [guestSession?.username, profile?.displayName, user?.displayName],
+  );
+
+  // Keep local/AI match player 1 name synced to signed-in profile name if it was still generic 'Player 1'
+  useEffect(() => {
+    if (!resolvedProfileName) return;
+    setGameState((prev) => {
+      if (prev.mode === 'online') return prev;
+      if (prev.players.p1.name !== 'Player 1' && prev.players.p1.name !== 'Player') return prev;
+      return {
+        ...prev,
+        players: {
+          ...prev.players,
+          p1: { ...prev.players.p1, name: resolvedProfileName },
+        },
+      };
+    });
+  }, [resolvedProfileName]);
 
   // Support ?autostart=1 and ?room=CODE
   useEffect(() => {
@@ -445,7 +615,13 @@ function ApexDiceApp() {
       return;
     }
     if (params.get('autostart') === '1') {
-      const fresh = createInitialMatch(DEFAULT_MATCH_CONFIG, 'ai', 'Player 1', 'Robot AI', 'tactician');
+      const fresh = createInitialMatch(
+        DEFAULT_MATCH_CONFIG,
+        'ai',
+        'Player 1',
+        'Robot AI',
+        'tactician',
+      );
       setGameState(fresh);
       setScreen('playing');
     }
@@ -467,34 +643,36 @@ function ApexDiceApp() {
       activeRoomCode,
       (roomData) => {
         setRoomStatus(roomData.status);
-        let triggeredClashAnimation = false;
-        setGameState((prev) => {
-          const next = roomToGameState(roomData, prev);
-          const clashKey = `${next.roundNumber}-${next.turnNumber}`;
-          if (
-            next.lastClash &&
+        const next = roomToGameState(roomData, gameStateRef.current);
+        gameStateRef.current = next;
+        setGameState(next);
+
+        const clashKey = `${next.roundNumber}-${next.turnNumber}`;
+        const shouldAnimateClash = Boolean(
+          next.lastClash &&
             (next.phase === 'clash_result' || next.phase === 'round_over' || next.phase === 'match_over') &&
-            lastAnimatedClashKeyRef.current !== clashKey
-          ) {
-            triggeredClashAnimation = true;
-            lastAnimatedClashKeyRef.current = clashKey;
-            setActiveClashOverlay({
-              key: clashKey,
-              clash: next.lastClash,
-              isKoBlow: next.phase === 'round_over' || next.phase === 'match_over',
-              isMatchOver: next.phase === 'match_over',
-            });
-          }
-          return next;
-        });
+            lastAnimatedClashKeyRef.current !== clashKey,
+        );
+
+        if (shouldAnimateClash && next.lastClash) {
+          lastAnimatedClashKeyRef.current = clashKey;
+          const nextOverlay = {
+            key: clashKey,
+            clash: next.lastClash,
+            isKoBlow: next.phase === 'round_over' || next.phase === 'match_over',
+            isMatchOver: next.phase === 'match_over',
+          };
+          activeClashOverlayRef.current = nextOverlay;
+          setActiveClashOverlay(nextOverlay);
+          return;
+        }
+
+        // Only jump straight to gameover if match ended without an active/pending Final KO animation (e.g. forfeit)
         if (
           (roomData.status === 'finished' || roomData.phase === 'match_over') &&
-          !triggeredClashAnimation
+          !activeClashOverlayRef.current
         ) {
-          setActiveClashOverlay((cur) => {
-            if (!cur) setScreen('gameover');
-            return cur;
-          });
+          setScreen('gameover');
         }
       },
       () => {
@@ -553,7 +731,12 @@ function ApexDiceApp() {
       setOnlineNotice('');
       setMatchConfig(cfg);
       setAiDifficulty(diff);
-      const resolvedP1 = p1Name || profile?.displayName || 'Player 1';
+      const cleanP1 = p1Name?.trim();
+      const resolvedP1 =
+        (cleanP1 && cleanP1 !== 'Player 1' && cleanP1 !== 'Player' ? cleanP1 : '') ||
+        resolvedProfileName ||
+        cleanP1 ||
+        'Player 1';
       const fresh = createInitialMatch(
         cfg,
         mode,
@@ -562,6 +745,7 @@ function ApexDiceApp() {
         diff,
         activeCharmSpec?.id ?? null,
         profile?.role ?? null,
+        activeFinalKoSpec?.id ?? null,
       );
       setGameState(fresh);
       setScreen('playing');
@@ -573,7 +757,7 @@ function ApexDiceApp() {
         document.activeElement.blur();
       }
     },
-    [activeCharmSpec?.id, aiDifficulty, clearTimers, matchConfig, profile?.displayName, profile?.role],
+    [activeCharmSpec?.id, activeFinalKoSpec?.id, aiDifficulty, clearTimers, matchConfig, profile?.role, resolvedProfileName],
   );
 
   // Record finished match outcome into Career Profile (K/D, MMR, Badges, History) once per match
@@ -815,22 +999,85 @@ function ApexDiceApp() {
       if (screen !== 'playing' || gameState.phase !== 'clash_roll') return;
       if (gameState.mode === 'online' && myOnlineSeat !== seat) return;
 
-      const next = rollPlayerClashDice(gameState, seat);
+      const forcedFace =
+        canUseOfflineAdmin && gameState.mode !== 'online'
+          ? seat === 'p1'
+            ? offlineAdminCheats.forcedRollP1
+            : offlineAdminCheats.forcedRollP2
+          : null;
+      let next = rollPlayerClashDice(gameState, seat, buildForcedDiceRng(forcedFace));
+      if (canUseOfflineAdmin && gameState.mode !== 'online' && next.lastClash) {
+        next = applyOfflineAdminCombatCheats(gameState, next, offlineAdminCheats);
+      }
       const clashKey = `${next.roundNumber}-${next.turnNumber}`;
       let deferGameOver = false;
       if (next.lastClash && lastAnimatedClashKeyRef.current !== clashKey) {
+        let resolvedClash = next.lastClash;
+        if (next.phase === 'match_over') {
+          const koDir = resolveFinalKoDirection({
+            p1Hp: next.players.p1.hp,
+            p2Hp: next.players.p2.hp,
+            matchWinner: next.matchWinner,
+            clashWinner: resolvedClash.winnerSeat,
+          });
+          if (koDir) {
+            const koMoveId = resolveFinalKoMoveId({
+              killerSeat: koDir.killerSeat,
+              activeFinalKos: next.activeFinalKos,
+              fallbackP1KoId:
+                next.mode === 'online'
+                  ? myOnlineSeat === koDir.killerSeat
+                    ? activeFinalKoSpec?.id
+                    : null
+                  : activeFinalKoSpec?.id,
+              clashFinalKoId: resolvedClash.finalKoId,
+              seed: next.roundNumber * 7 + next.turnNumber * 3,
+            });
+            resolvedClash = {
+              ...resolvedClash,
+              finalKoId: koMoveId,
+            };
+            next = {
+              ...next,
+              lastClash: resolvedClash,
+            };
+          }
+        }
         lastAnimatedClashKeyRef.current = clashKey;
         deferGameOver = next.phase === 'match_over';
-        setActiveClashOverlay({
+        const nextOverlay = {
           key: clashKey,
-          clash: next.lastClash,
+          clash: resolvedClash,
           isKoBlow: next.phase === 'round_over' || next.phase === 'match_over',
           isMatchOver: next.phase === 'match_over',
-        });
+        };
+        activeClashOverlayRef.current = nextOverlay;
+        setActiveClashOverlay(nextOverlay);
       }
       commitState(next, deferGameOver);
     },
-    [commitState, gameState, myOnlineSeat, screen],
+    [activeFinalKoSpec?.id, canUseOfflineAdmin, commitState, gameState, myOnlineSeat, offlineAdminCheats, screen],
+  );
+
+  const handleAdminTriggerFinalKo = useCallback(
+    (killerSeat: SeatId, koId: FinalKoId) => {
+      if (!canUseOfflineAdmin || gameState.mode === 'online') return;
+      const built = adminBuildInstantFinisherState(gameState, killerSeat, koId);
+      if (!built) return;
+      const clashKey = `admin_ko_${Date.now().toString(36)}`;
+      lastAnimatedClashKeyRef.current = clashKey;
+      const nextOverlay = {
+        key: clashKey,
+        clash: built.clash,
+        isKoBlow: true,
+        isMatchOver: true,
+        immediateFinalKo: true,
+      };
+      activeClashOverlayRef.current = nextOverlay;
+      setActiveClashOverlay(nextOverlay);
+      commitState(built.nextState, true);
+    },
+    [canUseOfflineAdmin, commitState, gameState],
   );
 
   const handleLockReady = useCallback(
@@ -847,11 +1094,14 @@ function ApexDiceApp() {
       if (gameState.mode === 'online' && activeRoomCode) {
         const next = lockPlayerReady(gameState, seat, gameState.selectedAttacks[seat]);
         setGameState(next);
-        void commitOnlineLockReady(activeRoomCode, seat, gameState.selectedAttacks[seat]).catch(
-          (err) => {
-            setOnlineNotice(formatRoomServiceError(err));
-          },
-        );
+        void commitOnlineLockReady(
+          activeRoomCode,
+          seat,
+          gameState.selectedAttacks[seat],
+          activeFinalKoSpec?.id ?? null,
+        ).catch((err) => {
+          setOnlineNotice(formatRoomServiceError(err));
+        });
         return;
       }
 
@@ -866,7 +1116,7 @@ function ApexDiceApp() {
 
       commitState(next);
     },
-    [activeClashOverlay, activeRoomCode, canInteractP1, canInteractP2, commitState, gameState, screen],
+    [activeClashOverlay, activeFinalKoSpec?.id, activeRoomCode, canInteractP1, canInteractP2, commitState, gameState, screen],
   );
 
   const handleNextClash = useCallback(() => {
@@ -917,6 +1167,7 @@ function ApexDiceApp() {
         else if (onlineOpen) setOnlineOpen(false);
         else if (profileOpen) setProfileOpen(false);
         else if (adminOpen) setAdminOpen(false);
+        else if (offlineSandboxOpen) setOfflineSandboxOpen(false);
         else if (logOpen) setLogOpen(false);
         else if (screen === 'playing') setScreen('paused');
         else if (screen === 'paused') setScreen('playing');
@@ -948,6 +1199,7 @@ function ApexDiceApp() {
     handleNextRoundShop,
     handleSpinOne,
     logOpen,
+    offlineSandboxOpen,
     onlineOpen,
     profileOpen,
     screen,
@@ -1007,14 +1259,64 @@ function ApexDiceApp() {
 
   return (
     <div className={screen === 'title' ? 'min-h-screen bg-[#0D1A18] text-[#F1ECE1]' : 'min-h-screen bg-white text-slate-900'}>
+      {/* DUAL-BUTTON PROXIMITY VOICE AUDIO HUD (Top-Right Corner during gameplay; hidden during Final KO cinema & modals) */}
+      {screen === 'playing' &&
+        !isFinalKoCinemaActive &&
+        !profileOpen &&
+        !guideOpen &&
+        !customOpen &&
+        !onlineOpen &&
+        !adminOpen &&
+        !offlineSandboxOpen &&
+        !guestAuthOpen && (
+        <VoiceAudioHud
+          micMode={micMode}
+          pttPressed={pttPressed}
+          deafened={deafened}
+          localSpeaking={voiceSnap.localSpeaking}
+          micPermission={voiceSnap.micPermission}
+          onCycleMic={() => setMicMode((prev) => cycleMicMode(prev))}
+          onToggleDeafen={() => setDeafened((prev) => !prev)}
+          onPttChange={setPttPressed}
+        />
+      )}
+
       {/* TURN-WISE STICK-FIGURE CLASH ARENA OVERLAY (Connected to "Clash!" Button) */}
       {showStickmanArena && (
         <StickFigureClashCanvas
           gameState={gameState}
           myOnlineSeat={myOnlineSeat}
+          p1DisplayName={gameState.mode === 'online' ? undefined : resolvedProfileName || undefined}
           clashOutcome={activeClashOverlay?.clash ?? null}
           isKoBlow={activeClashOverlay?.isKoBlow ?? false}
+          immediateFinalKo={Boolean(activeClashOverlay?.immediateFinalKo)}
+          finalKoId={(() => {
+            if (!activeClashOverlay?.isMatchOver) return null;
+            const koDir = resolveFinalKoDirection({
+              p1Hp: gameState.players.p1.hp,
+              p2Hp: gameState.players.p2.hp,
+              matchWinner: gameState.matchWinner,
+              clashWinner: activeClashOverlay.clash.winnerSeat,
+            });
+            if (!koDir) return null;
+            return resolveFinalKoMoveId({
+              killerSeat: koDir.killerSeat,
+              activeFinalKos: gameState.activeFinalKos,
+              fallbackP1KoId:
+                gameState.mode === 'online'
+                  ? myOnlineSeat === koDir.killerSeat
+                    ? activeFinalKoSpec?.id
+                    : null
+                  : activeFinalKoSpec?.id,
+              clashFinalKoId: activeClashOverlay.clash.finalKoId,
+              seed: gameState.roundNumber * 7 + gameState.turnNumber * 3,
+            });
+          })()}
           soundEnabled={!muted}
+          p1Speaking={p1Speaking}
+          p2Speaking={p2Speaking}
+          onStickmanDistanceChange={handleStickmanDistanceChange}
+          onFinalKoActiveChange={setIsFinalKoCinemaActive}
           onRollDice={handleRollClashDice}
           onComplete={handleClashAnimationComplete}
         />
@@ -1050,12 +1352,12 @@ function ApexDiceApp() {
         />
       ) : (
         <div
-          className={`max-w-[1320px] mx-auto px-3 sm:px-6 py-4 space-y-4 transition-opacity duration-200 ${
-            showStickmanArena ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          className={`max-w-[1320px] mx-auto px-3 sm:px-6 py-4 space-y-4 ${
+            showStickmanArena ? 'pointer-events-none' : ''
           }`}
         >
           {/* Clean Minimal White Header Bar */}
-          <header className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+          <header className="flex flex-wrap items-center justify-between gap-2 pb-3 pr-24 sm:pr-28 border-b border-slate-200">
             <div className="flex flex-wrap items-center gap-2.5 min-w-0">
               <button
                 type="button"
@@ -1103,6 +1405,18 @@ function ApexDiceApp() {
             </div>
 
             <div className="flex items-center gap-1.5">
+              {canUseOfflineAdmin && (
+                <button
+                  type="button"
+                  data-testid="hud-offline-admin-btn"
+                  onClick={() => setOfflineSandboxOpen(true)}
+                  aria-label="Open Offline Admin Sandbox"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-900 text-xs font-semibold text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                  Admin
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="hud-profile-btn"
@@ -1311,6 +1625,8 @@ function ApexDiceApp() {
                 hideP2Choice={hideP2Choice}
                 coachHighlightCode={coachAdvice?.highlightCode}
                 hitSeat={hitSeat}
+                p1Speaking={p1Speaking}
+                p2Speaking={p2Speaking}
                 onSelectAttack={handleSelectAttack}
                 onLockReady={gameState.mode === 'local' ? handleLockReady : undefined}
               />
@@ -1591,6 +1907,7 @@ function ApexDiceApp() {
         onSignOut={handleSignOut}
         onSaveIdentity={handleSaveIdentity}
         onSelectCharm={handleSelectCharm}
+        onSelectFinalKo={handleSelectFinalKo}
         onRefreshLeaderboard={handleRefreshLeaderboard}
       />
 
@@ -1598,6 +1915,7 @@ function ApexDiceApp() {
         open={customOpen}
         initialConfig={matchConfig}
         initialDifficulty={aiDifficulty}
+        defaultP1Name={resolvedProfileName || undefined}
         onClose={() => setCustomOpen(false)}
         onLaunchMatch={({ mode, config, p1Name, p2Name, aiDifficulty: diff }) =>
           startMatch(mode, config, p1Name, p2Name, diff)
@@ -1641,17 +1959,24 @@ function ApexDiceApp() {
           setActiveRoomCode(code);
           setMyOnlineSeat(seat);
           setRoomStatus(seat === 'p1' ? 'waiting' : 'playing');
-          setGameState(
-            createInitialMatch(
-              matchConfig,
-              'online',
-              profile?.displayName || guestSession?.username || user?.displayName?.split(' ')[0] || 'Player 1',
-              seat === 'p1' ? 'Waiting for P2...' : 'Player 2',
-              aiDifficulty,
-              seat === 'p1' ? (activeCharmSpec?.id ?? null) : null,
-              seat === 'p1' ? (profile?.role ?? null) : null,
-            ),
+          const initialOnline = createInitialMatch(
+            matchConfig,
+            'online',
+            profile?.displayName || guestSession?.username || user?.displayName?.split(' ')[0] || 'Player 1',
+            seat === 'p1' ? 'Waiting for P2...' : 'Player 2',
+            aiDifficulty,
+            seat === 'p1' ? (activeCharmSpec?.id ?? null) : null,
+            seat === 'p1' ? (profile?.role ?? null) : null,
+            seat === 'p1' ? (activeFinalKoSpec?.id ?? null) : null,
           );
+          if (seat === 'p2' && activeFinalKoSpec?.id) {
+            initialOnline.activeFinalKos = {
+              p1: initialOnline.activeFinalKos?.p1 ?? null,
+              p2: activeFinalKoSpec.id,
+            };
+          }
+          gameStateRef.current = initialOnline;
+          setGameState(initialOnline);
           setOnlineNotice('');
           setOnlineOpen(false);
           setScreen('playing');
@@ -1672,6 +1997,19 @@ function ApexDiceApp() {
         onQuickGuest={handleGuestLogin}
       />
 
+      <OfflineAdminSandboxModal
+        open={offlineSandboxOpen && canUseOfflineAdmin}
+        gameState={gameState}
+        cheats={offlineAdminCheats}
+        onClose={() => setOfflineSandboxOpen(false)}
+        onUpdateState={(next) => {
+          commitState(next);
+        }}
+        onUpdateCheats={setOfflineAdminCheats}
+        onTriggerFinalKo={handleAdminTriggerFinalKo}
+        onRestartMatch={handleRestartMatch}
+      />
+
       <AdminPanelModal
         open={adminOpen}
         user={user}
@@ -1682,6 +2020,7 @@ function ApexDiceApp() {
         onAdminGoogleSignIn={() => handleGoogleLogin().catch(() => {})}
         onSignOut={handleSignOut}
         onDismissAuthError={() => setAuthError('')}
+        onGateUnlockedChange={setAdminGateUnlocked}
         onGlobalConfigUpdated={(cfg) => {
           setGlobalConfig(cfg);
           setMatchConfig((prev) => ({

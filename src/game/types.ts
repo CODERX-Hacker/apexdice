@@ -30,6 +30,8 @@ export type TurnPhase =
 
 export type AttackRole = 'Strike' | 'Burst' | 'Block' | 'Heal' | 'Sustain' | 'Combo' | 'Economy';
 
+export type AttackClass = 'Overwhelm' | 'Crit' | 'Counter' | 'Vital' | 'Strike';
+
 export type HandItemKind = 'sword' | 'shield' | 'heal';
 
 export type AttackLevel = 1 | 2;
@@ -82,6 +84,7 @@ export interface AttackSpec {
   cost: number;
   name: string;
   role: AttackRole;
+  attackClass: AttackClass;
   handKind: HandItemKind;
   description: string;
   levels: [AttackLevelSpec, AttackLevelSpec];
@@ -161,6 +164,9 @@ export interface ClashOutcome {
   shieldDefenderSeat?: SeatId | null;
   damageDealt: number;
   damageBlocked?: number;
+  counterDamageDealt?: number;
+  classTriggered?: AttackClass | null;
+  finalKoId?: string | null;
   streakBonusApplied: number;
   modifierBonusApplied: number;
   summary: string;
@@ -225,6 +231,7 @@ export interface GameState {
   seatStats: Record<SeatId, SeatMatchTelemetry>;
   activeCharms?: Record<SeatId, string | null>;
   activeRoles?: Record<SeatId, string | null>;
+  activeFinalKos?: Record<SeatId, string | null>;
   log: CombatLogEntry[];
 }
 

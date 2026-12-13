@@ -169,7 +169,7 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
     setError('');
     setBusy(true);
     try {
-      const res = await createOnlineRoom(config, effectiveName);
+      const res = await createOnlineRoom(config, effectiveName, profile?.equippedFinalKoId ?? null);
       onRoomEntered(res.code, res.seat);
     } catch (err) {
       setError(formatRoomServiceError(err));

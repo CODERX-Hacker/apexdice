@@ -171,7 +171,7 @@ export function getCoachAdvice(state: GameState): CoachAdvice {
 
   if (state.phase === 'coin_toss') {
     return {
-      phaseTitle: 'Match Coin Toss · Cricket Flip',
+      phaseTitle: 'Match Coin Toss',
       doTip: 'Call Heads or Tails and click "Toss Coin" to launch the 3D coin flip. Winning lets you claim +1 Bonus CR (Shop First) or +2 Bonus CR (Counter-Shop)!',
       dontTip: 'You can drag the 3D coin before tossing to inspect both engraved sides.',
     };
@@ -181,7 +181,7 @@ export function getCoachAdvice(state: GameState): CoachAdvice {
     return {
       phaseTitle: 'Knockout! Shop Unlocks + Random 3 Skills',
       doTip: `Click "Open Round ${state.roundNumber + 1} Shop" to heal up, collect round Credits, draw a fresh Random 3 active skill loadout, and spin 6 triangular dice!`,
-      dontTip: 'The defeated player gets +1 Comeback Credit—expect them to upgrade in the Shop.',
+      dontTip: 'Both fighters receive the exact same round Credits and Max HP—plan your next upgrade carefully!',
     };
   }
 

@@ -81,10 +81,10 @@ export const GAME_ROLES: GameRoleSpec[] = [
     id: 'kid',
     label: 'Kid',
     shortTag: 'Kid',
-    powerSummary: '+4 Starting HP · Junior Shield Guard perk',
+    powerSummary: 'Equal HP & CR · +1 Potion Heal perk',
     badgeLightClass: 'bg-sky-100 text-sky-800 border-sky-300',
     badgeDarkClass: 'bg-sky-500/20 text-sky-200 border-sky-400/40',
-    bonusMaxHp: 4,
+    bonusMaxHp: 0,
     bonusStartingCredits: 0,
     attackPowerBonus: 0,
     shieldPowerBonus: 0,
@@ -96,11 +96,11 @@ export const GAME_ROLES: GameRoleSpec[] = [
     id: 'vip',
     label: 'VIP',
     shortTag: 'VIP',
-    powerSummary: '+1 Starting Credit · Golden VIP perk',
+    powerSummary: 'Equal HP & CR · Golden VIP badge',
     badgeLightClass: 'bg-amber-100 text-amber-900 border-amber-300',
     badgeDarkClass: 'bg-amber-500/20 text-amber-200 border-amber-400/40',
     bonusMaxHp: 0,
-    bonusStartingCredits: 1,
+    bonusStartingCredits: 0,
     attackPowerBonus: 0,
     shieldPowerBonus: 0,
     healPowerBonus: 0,
@@ -111,7 +111,7 @@ export const GAME_ROLES: GameRoleSpec[] = [
     id: 'moderator',
     label: 'Moderator',
     shortTag: 'Mod',
-    powerSummary: '+1 Shield Power · Can close stuck online rooms',
+    powerSummary: 'Equal HP & CR · +1 Shield Power · Room Moderation',
     badgeLightClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
     badgeDarkClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40',
     bonusMaxHp: 0,
@@ -126,11 +126,11 @@ export const GAME_ROLES: GameRoleSpec[] = [
     id: 'operator',
     label: 'Operator',
     shortTag: 'OP',
-    powerSummary: '+1 Sword · +1 Shield · +1 Start CR · Room Operator',
+    powerSummary: 'Equal HP & CR · +1 Sword · +1 Shield · Room Operator',
     badgeLightClass: 'bg-violet-100 text-violet-800 border-violet-300',
     badgeDarkClass: 'bg-violet-500/20 text-violet-200 border-violet-400/40',
     bonusMaxHp: 0,
-    bonusStartingCredits: 1,
+    bonusStartingCredits: 0,
     attackPowerBonus: 1,
     shieldPowerBonus: 1,
     healPowerBonus: 0,
@@ -141,11 +141,11 @@ export const GAME_ROLES: GameRoleSpec[] = [
     id: 'admin',
     label: 'Supreme Admin',
     shortTag: 'Admin',
-    powerSummary: '+2 Sword · +2 Shield · +2 CR · Exclusive Avatar',
+    powerSummary: 'Equal HP & CR · +2 Sword · +2 Shield · Exclusive Avatar',
     badgeLightClass: 'bg-rose-100 text-rose-900 border-rose-300',
     badgeDarkClass: 'bg-rose-500/25 text-amber-200 border-amber-400/60',
-    bonusMaxHp: 5,
-    bonusStartingCredits: 2,
+    bonusMaxHp: 0,
+    bonusStartingCredits: 0,
     attackPowerBonus: 2,
     shieldPowerBonus: 2,
     healPowerBonus: 1,
@@ -301,11 +301,11 @@ export const CHARM_CATALOG: CharmSpec[] = [
   {
     id: 'gilded_coin',
     name: 'Gilded Coin',
-    shortPerk: '+1 Starting Credit',
-    description: 'Start every match with +1 bonus Credit in your purse.',
+    shortPerk: '+35% Shop Tier Luck',
+    description: 'Boosts your odds of spinning rarer Tier 3–4 moves in the Triangular Die Shop (equal starting Credits for all players).',
     unlockHint: 'Win 3 matches or Charm Drop',
-    tierLuckBoost: 0,
-    bonusStartingCredits: 1,
+    tierLuckBoost: 0.35,
+    bonusStartingCredits: 0,
     swordPowerBonus: 0,
     shieldPowerBonus: 0,
     healPowerBonus: 0,
@@ -327,8 +327,8 @@ export const CHARM_CATALOG: CharmSpec[] = [
   {
     id: 'emerald_vial',
     name: 'Emerald Vial',
-    shortPerk: '+1 Potion Heal',
-    description: 'Restores +1 extra HP whenever you use a Potion + Shield skill.',
+    shortPerk: '+1 Clean-Block Heal',
+    description: 'Adds +1 extra HP on Clean Block heals with Potion + Shield skills (still capped below full HP).',
     unlockHint: 'Heal 25+ HP or Charm Drop',
     tierLuckBoost: 0,
     bonusStartingCredits: 0,
@@ -353,12 +353,12 @@ export const CHARM_CATALOG: CharmSpec[] = [
   {
     id: 'apex_crown',
     name: 'Apex Crown',
-    shortPerk: '+35% Luck · +1 Start CR',
-    description: 'Royal charm blending Shop Tier Luck and +1 Starting Credit.',
+    shortPerk: '+45% Luck · +1 Sword',
+    description: 'Royal charm blending Shop Tier Luck and +1 Sword Power (equal starting Credits for all players).',
     unlockHint: 'Reach 1600 MMR or 5-Win Streak',
-    tierLuckBoost: 0.35,
-    bonusStartingCredits: 1,
-    swordPowerBonus: 0,
+    tierLuckBoost: 0.45,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 1,
     shieldPowerBonus: 0,
     healPowerBonus: 0,
     milestoneCheck: (p) => p.rating >= 1600 || p.bestWinStreak >= 5,
@@ -368,6 +368,149 @@ export const CHARM_CATALOG: CharmSpec[] = [
 export function getCharmSpec(charmId?: string | null): CharmSpec | null {
   if (!charmId) return null;
   return CHARM_CATALOG.find((c) => c.id === charmId) ?? null;
+}
+
+export type FinalKoId =
+  | 'snipe'
+  | 'icebreaker'
+  | 'the_nuke'
+  | 'hollow_purple'
+  | 'meteor_sunder'
+  | 'phantom_blitz'
+  | 'solar_guillotine'
+  | 'void_tempest'
+  | 'thunder_sovereign';
+
+export interface FinalKoSpec {
+  id: FinalKoId;
+  name: string;
+  subtitle: string;
+  accentColor: string;
+  description: string;
+  unlockHint: string;
+  milestoneCheck: (p: PlayerProfile) => boolean;
+}
+
+export const FINAL_KO_CATALOG: FinalKoSpec[] = [
+  {
+    id: 'snipe',
+    name: 'Snipe',
+    subtitle: 'Long-Range Execution',
+    accentColor: '#DC2626',
+    description:
+      'Desaturates into a monochrome ash wasteland, cycles an anti-materiel sniper bolt, snaps into a first-person scope lock, and fires a crimson-splatter supersonic shot.',
+    unlockHint: 'Play 1 clash or match',
+    milestoneCheck: (p) => p.clashesPlayed >= 1 || p.matchesPlayed >= 1 || p.matchesWon >= 1,
+  },
+  {
+    id: 'icebreaker',
+    name: 'Icebreaker',
+    subtitle: 'Cryo-Shatter Finisher',
+    accentColor: '#38BDF8',
+    description:
+      'Creeps blizzard frost across the floor, hurls a spinning blue chakra kunai that encases the opponent in solid ice, then sprints in to shatter them into frozen shards.',
+    unlockHint: 'Win 1 match',
+    milestoneCheck: (p) => p.matchesWon >= 1,
+  },
+  {
+    id: 'the_nuke',
+    name: 'The Nuke',
+    subtitle: 'Tactical Airstrike',
+    accentColor: '#F97316',
+    description:
+      'Flashes red sirens and a tactical radar lock, casually flips a detonator cover while a stealth bomber drops a warhead into a towering mushroom cloud.',
+    unlockHint: 'Score 3 Career KOs',
+    milestoneCheck: (p) => p.kills >= 3,
+  },
+  {
+    id: 'hollow_purple',
+    name: 'Hollow Purple',
+    subtitle: 'Jujutsu Singularity',
+    accentColor: '#A855F7',
+    description:
+      'Fractures reality into a crackling void, merges levitating Blue and Red spheres into a warped singularity, and flicks an erasing inverted-color beam.',
+    unlockHint: 'Deal 50+ Total Damage',
+    milestoneCheck: (p) => p.totalDamageDealt >= 50,
+  },
+  {
+    id: 'meteor_sunder',
+    name: 'Meteor Sunder',
+    subtitle: 'Crimson Meteor',
+    accentColor: '#EF4444',
+    description:
+      'Coiled crouch launch skyward into an inverted impact-frame slam, jagged red dome shockwave, and ground fissures.',
+    unlockHint: 'Win 1 match',
+    milestoneCheck: (p) => p.matchesWon >= 1,
+  },
+  {
+    id: 'phantom_blitz',
+    name: 'Phantom Blitz',
+    subtitle: 'Shadow Dash',
+    accentColor: '#8B5CF6',
+    description:
+      'Blinks through 3 angular zig-zag shadow afterimages with violet speed lines into a shattering X-cross twin slash.',
+    unlockHint: 'Win 3 matches',
+    milestoneCheck: (p) => p.matchesWon >= 3,
+  },
+  {
+    id: 'solar_guillotine',
+    name: 'Solar Guillotine',
+    subtitle: 'Golden Arc',
+    accentColor: '#F59E0B',
+    description:
+      'Condenses light motes into an oversized golden greatsword construct and cleaves a glowing plasma rift across the skyline.',
+    unlockHint: 'Reach 10 Career KOs',
+    milestoneCheck: (p) => p.kills >= 10,
+  },
+  {
+    id: 'void_tempest',
+    name: 'Void Tempest',
+    subtitle: 'Abyssal Slash',
+    accentColor: '#6366F1',
+    description:
+      'Draws pebbles inward, erupts into a tilted violet-indigo vortex spin, and shatters twin concentric crystalline rings.',
+    unlockHint: 'Deal 150+ Total Damage',
+    milestoneCheck: (p) => p.totalDamageDealt >= 150,
+  },
+  {
+    id: 'thunder_sovereign',
+    name: 'Thunder Sovereign',
+    subtitle: 'Storm Judgment',
+    accentColor: '#06B6D4',
+    description:
+      'Calls storm clouds and crackling voltaic pillars before a blinding lightning-arc dash and orbital thunderbolt crater.',
+    unlockHint: 'Reach 1500 MMR or 5-Win Streak',
+    milestoneCheck: (p) => p.rating >= 1500 || p.bestWinStreak >= 5,
+  },
+];
+
+const LEGACY_FINAL_KO_ALIASES: Record<string, FinalKoId> = {
+  twin_phantom_rush: 'phantom_blitz',
+  sovereign_verdict: 'thunder_sovereign',
+};
+
+export function normalizeFinalKoId(finalKoId?: string | null): FinalKoId | null {
+  if (!finalKoId) return null;
+  const mapped = LEGACY_FINAL_KO_ALIASES[finalKoId] ?? finalKoId;
+  const found = FINAL_KO_CATALOG.find((k) => k.id === mapped);
+  return found ? found.id : null;
+}
+
+export function normalizeFinalKoList(ids?: unknown): FinalKoId[] {
+  if (!Array.isArray(ids)) return [];
+  const seen = new Set<FinalKoId>();
+  for (const item of ids) {
+    if (typeof item !== 'string') continue;
+    const norm = normalizeFinalKoId(item);
+    if (norm) seen.add(norm);
+  }
+  return Array.from(seen).slice(0, 20);
+}
+
+export function getFinalKoSpec(finalKoId?: string | null): FinalKoSpec | null {
+  const norm = normalizeFinalKoId(finalKoId);
+  if (!norm) return null;
+  return FINAL_KO_CATALOG.find((k) => k.id === norm) ?? null;
 }
 
 export interface PlayerProfile {
@@ -400,6 +543,8 @@ export interface PlayerProfile {
   unlockedBadges: string[];
   unlockedCharms: string[];
   equippedCharmId: string | null;
+  unlockedFinalKos?: string[];
+  equippedFinalKoId?: string | null;
   isBanned?: boolean;
   banReason?: string;
   adminNote?: string;
@@ -523,7 +668,7 @@ export const CAREER_BADGES: BadgeSpec[] = [
   {
     id: 'coin_prophet',
     name: 'Toss Whisperer',
-    description: 'Win 3 or more opening cricket coin tosses.',
+    description: 'Win 3 or more opening coin tosses.',
     check: (p) => p.coinTossWins >= 3,
   },
 ];
@@ -635,6 +780,8 @@ export function createDefaultProfile(params: {
     unlockedBadges: [],
     unlockedCharms: [],
     equippedCharmId: null,
+    unlockedFinalKos: [],
+    equippedFinalKoId: null,
     isBanned: false,
     banReason: '',
     adminNote: '',
@@ -646,16 +793,39 @@ export function createDefaultProfile(params: {
 export function buildMaxedProfileStats(
   base: PlayerProfile,
   displayNameOverride?: string,
-  options?: { asAdminOwner?: boolean },
+  options?: { asAdminOwner?: boolean; preserveEquipped?: boolean },
 ): PlayerProfile {
   const asAdminOwner = options?.asAdminOwner ?? base.role === 'admin';
+  const preserve = options?.preserveEquipped === true;
+  const resolvedCharm = preserve
+    ? (base.equippedCharmId ?? null)
+    : (base.equippedCharmId ?? 'apex_crown');
+  const resolvedFinalKo = preserve
+    ? (base.equippedFinalKoId ?? null)
+    : (base.equippedFinalKoId ?? 'solar_guillotine');
+
   return {
     ...base,
     displayName: displayNameOverride ? sanitizeDisplayName(displayNameOverride, base.displayName) : base.displayName,
-    titleTag: asAdminOwner ? 'Supreme Admin' : 'Grand Tactician',
-    nameStyle: asAdminOwner ? 'royal' : sanitizeNameStyle(base.nameStyle ?? 'gold'),
+    titleTag:
+      preserve && base.titleTag && base.titleTag !== 'Arena Challenger'
+        ? base.titleTag
+        : asAdminOwner
+        ? 'Supreme Admin'
+        : 'Grand Tactician',
+    nameStyle:
+      preserve && base.nameStyle && base.nameStyle !== 'default'
+        ? sanitizeNameStyle(base.nameStyle)
+        : asAdminOwner
+        ? 'royal'
+        : sanitizeNameStyle(base.nameStyle ?? 'gold'),
     role: asAdminOwner ? 'admin' : sanitizeRole(base.role),
-    avatarId: asAdminOwner ? 'sovereign' : sanitizeAvatarId(base.avatarId, false),
+    avatarId:
+      preserve && base.avatarId && base.avatarId !== 'dice'
+        ? sanitizeAvatarId(base.avatarId, asAdminOwner)
+        : asAdminOwner
+        ? 'sovereign'
+        : sanitizeAvatarId(base.avatarId, false),
     isPublic: true,
     rating: Math.max(base.rating, 2950),
     matchesPlayed: Math.max(base.matchesPlayed, 128),
@@ -677,7 +847,9 @@ export function buildMaxedProfileStats(
     favoriteSkill: base.favoriteSkill && base.favoriteSkill !== '0.0' ? base.favoriteSkill : '4.1',
     unlockedBadges: CAREER_BADGES.map((b) => b.id),
     unlockedCharms: CHARM_CATALOG.map((c) => c.id),
-    equippedCharmId: base.equippedCharmId ?? 'apex_crown',
+    equippedCharmId: resolvedCharm,
+    unlockedFinalKos: FINAL_KO_CATALOG.map((k) => k.id),
+    equippedFinalKoId: resolvedFinalKo,
     isBanned: false,
   };
 }
@@ -805,6 +977,16 @@ export function evaluateUnlockedCharms(
   return Array.from(existing).slice(0, 12);
 }
 
+export function evaluateUnlockedFinalKos(profile: PlayerProfile): string[] {
+  const existing = new Set(profile.unlockedFinalKos ?? []);
+  for (const ko of FINAL_KO_CATALOG) {
+    if (ko.milestoneCheck(profile)) {
+      existing.add(ko.id);
+    }
+  }
+  return Array.from(existing).slice(0, 20);
+}
+
 export interface MilestoneSpec {
   id: string;
   title: string;
@@ -894,6 +1076,7 @@ export interface AppliedMatchResult {
   ratingDelta: number;
   newlyUnlockedBadges: BadgeSpec[];
   newlyUnlockedCharms: CharmSpec[];
+  newlyUnlockedFinalKos: FinalKoSpec[];
 }
 
 export function applyMatchToProfile(
@@ -936,6 +1119,8 @@ export function applyMatchToProfile(
     favoriteSkill: pickFavoriteSkillFromCounts(seatTelemetry.skillCounts, profile.favoriteSkill),
     unlockedCharms: [...(profile.unlockedCharms ?? [])],
     equippedCharmId: profile.equippedCharmId ?? null,
+    unlockedFinalKos: [...(profile.unlockedFinalKos ?? [])],
+    equippedFinalKoId: profile.equippedFinalKoId ?? null,
   };
 
   const prevSet = new Set(profile.unlockedBadges);
@@ -950,8 +1135,15 @@ export function applyMatchToProfile(
     rng: payload.rng,
   });
   candidate.unlockedCharms = nextCharms;
-  if (!candidate.equippedCharmId && nextCharms.length > 0) {
+  if (!candidate.equippedCharmId && prevCharmSet.size === 0 && nextCharms.length > 0) {
     candidate.equippedCharmId = nextCharms[0];
+  }
+
+  const prevKoSet = new Set(profile.unlockedFinalKos ?? []);
+  const nextKos = evaluateUnlockedFinalKos(candidate);
+  candidate.unlockedFinalKos = nextKos;
+  if (!candidate.equippedFinalKoId && prevKoSet.size === 0 && nextKos.length > 0) {
+    candidate.equippedFinalKoId = nextKos[0];
   }
 
   const newlyUnlockedBadges = CAREER_BADGES.filter(
@@ -959,6 +1151,9 @@ export function applyMatchToProfile(
   );
   const newlyUnlockedCharms = CHARM_CATALOG.filter(
     (c) => nextCharms.includes(c.id) && !prevCharmSet.has(c.id),
+  );
+  const newlyUnlockedFinalKos = FINAL_KO_CATALOG.filter(
+    (k) => nextKos.includes(k.id) && !prevKoSet.has(k.id),
   );
 
   const historyEntry: MatchHistoryEntry = {
@@ -983,6 +1178,7 @@ export function applyMatchToProfile(
     ratingDelta: actualDelta,
     newlyUnlockedBadges,
     newlyUnlockedCharms,
+    newlyUnlockedFinalKos,
   };
 }
 

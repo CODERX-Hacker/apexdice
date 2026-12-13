@@ -9,6 +9,7 @@ import {
   performShopRoll,
   resolveCoinToss,
   rollPlayerClashDice,
+  startNextRound,
 } from './engine';
 import {
   ADMIN_EMAIL,
@@ -20,10 +21,13 @@ import {
   computeWinRate,
   createDefaultProfile,
   evaluateUnlockedCharms,
+  evaluateUnlockedFinalKos,
+  FINAL_KO_CATALOG,
   formatKdRatio,
   GAME_ROLES,
   getArenaRankFromRating,
   getCareerMilestones,
+  getFinalKoSpec,
   getNameStyleSpec,
   getRoleSpec,
   isAdminEmail,
@@ -287,13 +291,27 @@ test('isAdminEmail and isFirebaseAdminUser require verified admin email and sani
   assert.equal(sanitized.defaultTargetWins, 1);
 });
 
-test('game roles grant real starting HP, starting CR, combat bonuses, and room moderation powers', () => {
+test('all game roles (including Supreme Admin) and charms enforce equal starting HP and Credits while keeping non-HP/CR perks', () => {
   assert.ok(GAME_ROLES.length >= 6);
   assert.equal(sanitizeRole('invalid_role'), 'player');
   assert.equal(sanitizeRole('operator'), 'operator');
 
+  for (const role of GAME_ROLES) {
+    assert.equal(role.bonusMaxHp, 0, `${role.id} must have 0 bonusMaxHp`);
+    assert.equal(role.bonusStartingCredits, 0, `${role.id} must have 0 bonusStartingCredits`);
+    const m = createInitialMatch(DEFAULT_MATCH_CONFIG, 'ai', 'Tester', 'Bot', 'tactician', 'apex_crown', role.id);
+    assert.equal(m.players.p1.maxHp, DEFAULT_MATCH_CONFIG.maxHealth, `${role.id} p1 maxHp matches config`);
+    assert.equal(m.players.p1.hp, DEFAULT_MATCH_CONFIG.maxHealth, `${role.id} p1 hp matches config`);
+    assert.equal(m.players.p1.credits, DEFAULT_MATCH_CONFIG.startingCredits, `${role.id} p1 credits matches config`);
+    assert.equal(m.players.p1.maxHp, m.players.p2.maxHp, `${role.id} p1 and p2 have identical maxHp`);
+    assert.equal(m.players.p1.credits, m.players.p2.credits, `${role.id} p1 and p2 have identical credits`);
+  }
+
+  for (const charm of CHARM_CATALOG) {
+    assert.equal(charm.bonusStartingCredits, 0, `${charm.id} charm must not grant extra starting credits`);
+  }
+
   const kidSpec = getRoleSpec('kid');
-  assert.equal(kidSpec.bonusMaxHp, 4);
   assert.equal(kidSpec.healPowerBonus, 1);
   assert.equal(kidSpec.canModerateRooms, false);
 
@@ -304,18 +322,11 @@ test('game roles grant real starting HP, starting CR, combat bonuses, and room m
   const opSpec = getRoleSpec('operator');
   assert.equal(opSpec.attackPowerBonus, 1);
   assert.equal(opSpec.shieldPowerBonus, 1);
-  assert.equal(opSpec.bonusStartingCredits, 1);
   assert.equal(opSpec.canModerateRooms, true);
 
-  // Kid gets +4 max HP
-  const kidMatch = createInitialMatch(DEFAULT_MATCH_CONFIG, 'ai', 'KidHero', 'Bot', 'tactician', null, 'kid');
-  assert.equal(kidMatch.players.p1.maxHp, DEFAULT_MATCH_CONFIG.maxHealth + 4);
-  assert.equal(kidMatch.players.p1.hp, DEFAULT_MATCH_CONFIG.maxHealth + 4);
-  assert.equal(kidMatch.activeRoles?.p1, 'kid');
-
-  // Operator gets +1 starting credit and +1 Sword flat bonus on roll
+  // Operator keeps +1 Sword flat bonus on roll while starting with exact equal HP & Credits
   let opMatch = createInitialMatch(DEFAULT_MATCH_CONFIG, 'local', 'OpHero', 'P2', 'tactician', null, 'operator');
-  assert.equal(opMatch.players.p1.credits, DEFAULT_MATCH_CONFIG.startingCredits + 1);
+  assert.equal(opMatch.players.p1.credits, DEFAULT_MATCH_CONFIG.startingCredits);
   opMatch = resolveCoinToss(opMatch, 'heads', sequenceRng([0.1]));
   opMatch = claimTossReward(opMatch, 'shop_first_credit');
   opMatch = performShopRoll(opMatch, sequenceRng([0.0, 0.1, 0.2]));
@@ -328,17 +339,39 @@ test('game roles grant real starting HP, starting CR, combat bonuses, and room m
   assert.equal(opMatch.clashRolls.p1?.flatBonus, 1);
   assert.equal(opMatch.clashRolls.p1?.rawDamage, 2);
 
-  // Admin gets +5 maxHP, +2 starting credits, and +2 flat attack bonus
-  const adminMatch = createInitialMatch(DEFAULT_MATCH_CONFIG, 'ai', OWNER_DISPLAY_NAME, 'Bot', 'tactician', null, 'admin');
-  assert.equal(adminMatch.players.p1.maxHp, DEFAULT_MATCH_CONFIG.maxHealth + 5);
-  assert.equal(adminMatch.players.p1.credits, DEFAULT_MATCH_CONFIG.startingCredits + 2);
+  // Admin gets exact same HP and Credits as everyone else even with Apex Crown equipped
+  const adminMatch = createInitialMatch(
+    DEFAULT_MATCH_CONFIG,
+    'ai',
+    OWNER_DISPLAY_NAME,
+    'Bot',
+    'tactician',
+    'apex_crown',
+    'admin',
+  );
+  assert.equal(adminMatch.players.p1.maxHp, DEFAULT_MATCH_CONFIG.maxHealth);
+  assert.equal(adminMatch.players.p1.hp, DEFAULT_MATCH_CONFIG.maxHealth);
+  assert.equal(adminMatch.players.p1.credits, DEFAULT_MATCH_CONFIG.startingCredits);
+  assert.equal(adminMatch.players.p1.maxHp, adminMatch.players.p2.maxHp);
+  assert.equal(adminMatch.players.p1.credits, adminMatch.players.p2.credits);
+
+  // Even on next round transition after a KO, Admin and opponent receive identical HP and round Credits
+  const roundOverAdmin = {
+    ...adminMatch,
+    phase: 'round_over' as const,
+    roundWinner: 'p1' as const,
+  };
+  const nextRoundAdmin = startNextRound(roundOverAdmin, sequenceRng([0.2, 0.4, 0.6]));
+  assert.equal(nextRoundAdmin.players.p1.maxHp, nextRoundAdmin.players.p2.maxHp);
+  assert.equal(nextRoundAdmin.players.p1.hp, nextRoundAdmin.players.p2.hp);
+  assert.equal(nextRoundAdmin.players.p1.credits, nextRoundAdmin.players.p2.credits);
 });
 
 test('custom name styles and exclusive Admin sovereign avatar gate non-admin users', () => {
   assert.equal(sanitizeAvatarId('sovereign', false), 'crown');
   assert.equal(sanitizeAvatarId('sovereign', true), 'sovereign');
   assert.equal(sanitizeAvatarId('cyber', false), 'cyber');
-  assert.equal(sanitizeAvatarId('nonexistent', true), 'crown');
+  assert.equal(sanitizeAvatarId('nonexistent', true), 'dice');
 
   assert.ok(NAME_STYLE_OPTIONS.length >= 6);
   assert.equal(sanitizeNameStyle('royal'), 'royal');
@@ -346,4 +379,77 @@ test('custom name styles and exclusive Admin sovereign avatar gate non-admin use
   assert.equal(getNameStyleSpec('cyber').id, 'cyber');
   assert.ok(getNameStyleSpec('royal').adminOnly);
 });
+
+test('FINAL_KO_CATALOG exposes 9 finishers, unlocks via milestones, and preserves custom charm/KO choices', () => {
+  assert.equal(FINAL_KO_CATALOG.length, 9);
+  assert.equal(getFinalKoSpec('snipe')?.name, 'Snipe');
+  assert.equal(getFinalKoSpec('icebreaker')?.name, 'Icebreaker');
+  assert.equal(getFinalKoSpec('the_nuke')?.name, 'The Nuke');
+  assert.equal(getFinalKoSpec('hollow_purple')?.name, 'Hollow Purple');
+  assert.equal(getFinalKoSpec('solar_guillotine')?.name, 'Solar Guillotine');
+  assert.equal(getFinalKoSpec('twin_phantom_rush')?.id, 'phantom_blitz');
+  assert.equal(getFinalKoSpec('sovereign_verdict')?.id, 'thunder_sovereign');
+  assert.equal(getFinalKoSpec('nonexistent'), null);
+
+  const rookie = createDefaultProfile({
+    uid: 'ko_tester',
+    displayName: 'KoTester',
+    accountType: 'guest',
+  });
+  assert.deepEqual(evaluateUnlockedFinalKos(rookie), []);
+
+  const afterMilestone = evaluateUnlockedFinalKos({
+    ...rookie,
+    matchesWon: 3,
+    kills: 10,
+    totalDamageDealt: 320,
+    rating: 1500,
+    bestWinStreak: 5,
+  });
+  assert.ok(afterMilestone.includes('snipe'));
+  assert.ok(afterMilestone.includes('icebreaker'));
+  assert.ok(afterMilestone.includes('the_nuke'));
+  assert.ok(afterMilestone.includes('hollow_purple'));
+  assert.ok(afterMilestone.includes('meteor_sunder'));
+  assert.ok(afterMilestone.includes('phantom_blitz'));
+  assert.ok(afterMilestone.includes('solar_guillotine'));
+  assert.ok(afterMilestone.includes('void_tempest'));
+  assert.ok(afterMilestone.includes('thunder_sovereign'));
+
+  // Preserves custom equipped charm (including null), equipped Final KO, and avatar on admin reload
+  const customAdmin = {
+    ...rookie,
+    avatarId: 'cyber' as const,
+    nameStyle: 'cyber' as const,
+    titleTag: 'Arena Tactician',
+    equippedCharmId: null,
+    equippedFinalKoId: 'hollow_purple',
+  };
+  const preserved = buildMaxedProfileStats(customAdmin, OWNER_DISPLAY_NAME, {
+    asAdminOwner: true,
+    preserveEquipped: true,
+  });
+  assert.equal(preserved.unlockedFinalKos?.length, 9);
+  assert.equal(preserved.equippedCharmId, null);
+  assert.equal(preserved.equippedFinalKoId, 'hollow_purple');
+  assert.equal(preserved.avatarId, 'cyber');
+  assert.equal(preserved.nameStyle, 'cyber');
+  assert.equal(preserved.titleTag, 'Arena Tactician');
+
+  // Engine stores activeFinalKos for P1 when passed into createInitialMatch
+  const matchWithKo = createInitialMatch(
+    DEFAULT_MATCH_CONFIG,
+    'ai',
+    'KoTester',
+    'Bot',
+    'tactician',
+    'lucky_clover',
+    'player',
+    'snipe',
+  );
+  assert.equal(matchWithKo.activeFinalKos?.p1, 'snipe');
+  assert.equal(matchWithKo.activeFinalKos?.p2, null);
+});
+
+
 

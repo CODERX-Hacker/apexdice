@@ -22,6 +22,7 @@ export interface FirestoreErrorInfo {
   error: string;
   operationType: OperationType;
   path: string | null;
+  payload?: Record<string, unknown>;
   authInfo: {
     userId?: string | null;
     email?: string | null;
@@ -35,10 +36,24 @@ export interface FirestoreErrorInfo {
   };
 }
 
+function summarizePayload(payload?: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (!payload) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(payload)) {
+    if (val && typeof val === 'object' && '_methodName' in (val as Record<string, unknown>)) {
+      out[key] = `<${String((val as Record<string, unknown>)._methodName)}>`;
+    } else {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null,
+  payload?: Record<string, unknown>,
 ): never {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
@@ -56,6 +71,7 @@ export function handleFirestoreError(
     },
     operationType,
     path,
+    ...(payload ? { payload: summarizePayload(payload) } : {}),
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));

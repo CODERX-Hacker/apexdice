@@ -33,6 +33,7 @@ import {
   AvatarId,
   buildMaxedProfileStats,
   CHARM_CATALOG,
+  FINAL_KO_CATALOG,
   formatKdRatio,
   GAME_ROLES,
   GameRole,
@@ -74,6 +75,7 @@ interface AdminPanelModalProps {
   onDismissAuthError?: () => void;
   onGlobalConfigUpdated: (cfg: ArenaGlobalConfig) => void;
   onRefreshMyProfile?: () => void;
+  onGateUnlockedChange?: (unlocked: boolean) => void;
 }
 
 type AdminTab = 'players' | 'rooms' | 'settings';
@@ -100,6 +102,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   onDismissAuthError,
   onGlobalConfigUpdated,
   onRefreshMyProfile,
+  onGateUnlockedChange,
 }) => {
   const [tab, setTab] = useState<AdminTab>('players');
   const [loading, setLoading] = useState(false);
@@ -153,6 +156,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         return;
       }
       setGateUnlocked(true);
+      onGateUnlockedChange?.(true);
       setAdminPasswordInput('');
       setNotice(
         hasCloudAdmin
@@ -166,6 +170,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   const handleLockPanel = () => {
     setGateUnlocked(false);
+    onGateUnlockedChange?.(false);
     setAdminIdInput('');
     setAdminPasswordInput('');
     setLoginError('');
@@ -285,6 +290,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       unlockedBadges: [],
       unlockedCharms: [],
       equippedCharmId: null,
+      unlockedFinalKos: [],
+      equippedFinalKoId: null,
     });
   };
 
@@ -310,6 +317,22 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       ...draftProfile,
       unlockedCharms: nextCharms,
       equippedCharmId: nextEquipped,
+    });
+  };
+
+  const toggleDraftFinalKo = (koId: string) => {
+    if (!draftProfile) return;
+    const current = draftProfile.unlockedFinalKos ?? [];
+    const has = current.includes(koId);
+    const nextKos = has ? current.filter((id) => id !== koId) : [...current, koId];
+    const nextEquipped =
+      draftProfile.equippedFinalKoId && nextKos.includes(draftProfile.equippedFinalKoId)
+        ? draftProfile.equippedFinalKoId
+        : nextKos[0] ?? null;
+    setDraftProfile({
+      ...draftProfile,
+      unlockedFinalKos: nextKos,
+      equippedFinalKoId: nextEquipped,
     });
   };
 
@@ -1146,6 +1169,32 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                                 >
                                   {unlocked ? '✓ ' : '+ '}
                                   {charm.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5 text-xs">
+                          <span className="font-semibold text-slate-600">
+                            Unlocked Final KOs ({draftProfile.unlockedFinalKos?.length ?? 0}/{FINAL_KO_CATALOG.length})
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {FINAL_KO_CATALOG.map((ko) => {
+                              const unlocked = (draftProfile.unlockedFinalKos ?? []).includes(ko.id);
+                              return (
+                                <button
+                                  key={ko.id}
+                                  type="button"
+                                  onClick={() => toggleDraftFinalKo(ko.id)}
+                                  className={`px-2 py-1 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+                                    unlocked
+                                      ? 'bg-rose-100 border-rose-400 text-rose-900'
+                                      : 'bg-white border-slate-300 text-slate-500 hover:text-slate-800'
+                                  }`}
+                                >
+                                  {unlocked ? '✓ ' : '+ '}
+                                  {ko.name}
                                 </button>
                               );
                             })}

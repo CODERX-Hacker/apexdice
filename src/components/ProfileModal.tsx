@@ -12,6 +12,7 @@ import {
   LogIn,
   LogOut,
   Pencil,
+  Play,
   Sparkles,
   Sword,
   Target,
@@ -28,10 +29,13 @@ import {
   CHARM_CATALOG,
   computeClashWinRate,
   computeWinRate,
+  FINAL_KO_CATALOG,
+  FinalKoId,
   formatKdRatio,
   getArenaRankFromRating,
   getCareerMilestones,
   getCharmSpec,
+  getFinalKoSpec,
   getNameStyleSpec,
   getRoleSpec,
   MatchHistoryEntry,
@@ -43,6 +47,7 @@ import {
 } from '../game/profileStats';
 import { getFirebaseAuthConsoleUrl } from '../services/profileService';
 import { AvatarEmblem } from './AvatarEmblem';
+import { FinalKoPreviewModal } from './FinalKoPreviewModal';
 
 type ProfileTab = 'overview' | 'history' | 'badges' | 'leaderboard';
 
@@ -70,6 +75,7 @@ interface ProfileModalProps {
     nameStyle?: NameStyleId;
   }) => Promise<void>;
   onSelectCharm?: (charmId: string | null) => Promise<void>;
+  onSelectFinalKo?: (koId: string | null) => Promise<void>;
   onRefreshLeaderboard: () => Promise<void>;
 }
 
@@ -92,6 +98,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onSignOut,
   onSaveIdentity,
   onSelectCharm,
+  onSelectFinalKo,
   onRefreshLeaderboard,
 }) => {
   const [tab, setTab] = useState<ProfileTab>(initialTab);
@@ -102,13 +109,18 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [editAvatar, setEditAvatar] = useState<AvatarId>('dice');
   const [saving, setSaving] = useState(false);
   const [charmBusy, setCharmBusy] = useState(false);
+  const [koBusy, setKoBusy] = useState(false);
+  const [previewKoId, setPreviewKoId] = useState<FinalKoId | null>(null);
   const [feedback, setFeedback] = useState('');
+  const [feedbackIsError, setFeedbackIsError] = useState(false);
 
   useEffect(() => {
     if (open) {
       setTab(initialTab);
       setFeedback('');
+      setFeedbackIsError(false);
       setEditing(false);
+      setPreviewKoId(null);
     }
   }, [initialTab, open]);
 
@@ -142,6 +154,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     if (!profile) return;
     setSaving(true);
     setFeedback('');
+    setFeedbackIsError(false);
     try {
       await onSaveIdentity({
         displayName: editName,
@@ -152,6 +165,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       setEditing(false);
       setFeedback('Profile updated.');
     } catch (err) {
+      setFeedbackIsError(true);
       setFeedback(err instanceof Error ? err.message : 'Unable to save profile.');
     } finally {
       setSaving(false);
@@ -159,20 +173,41 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   };
 
   const equippedCharm = charmsEnabled ? getCharmSpec(profile?.equippedCharmId) : null;
+  const equippedFinalKo = getFinalKoSpec(profile?.equippedFinalKoId);
 
   const handleToggleCharm = async (charmId: string) => {
     if (!profile || !onSelectCharm || charmBusy) return;
     setCharmBusy(true);
     setFeedback('');
+    setFeedbackIsError(false);
     try {
       const nextId = profile.equippedCharmId === charmId ? null : charmId;
       await onSelectCharm(nextId);
       const spec = getCharmSpec(nextId);
       setFeedback(spec ? `Equipped ${spec.name} (${spec.shortPerk}).` : 'Charm unequipped.');
     } catch (err) {
+      setFeedbackIsError(true);
       setFeedback(err instanceof Error ? err.message : 'Unable to update charm.');
     } finally {
       setCharmBusy(false);
+    }
+  };
+
+  const handleToggleFinalKo = async (koId: FinalKoId) => {
+    if (!profile || !onSelectFinalKo || koBusy) return;
+    setKoBusy(true);
+    setFeedback('');
+    setFeedbackIsError(false);
+    try {
+      const nextId = profile.equippedFinalKoId === koId ? null : koId;
+      await onSelectFinalKo(nextId);
+      const spec = getFinalKoSpec(nextId);
+      setFeedback(spec ? `Equipped Final KO: ${spec.name} (${spec.subtitle}).` : 'Final KO unequipped.');
+    } catch (err) {
+      setFeedbackIsError(true);
+      setFeedback(err instanceof Error ? err.message : 'Unable to update Final KO.');
+    } finally {
+      setKoBusy(false);
     }
   };
 
@@ -283,7 +318,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               { id: 'history', label: `Match History (${recentMatches.length})`, icon: History },
               {
                 id: 'badges',
-                label: `Charms & Badges (${profile?.unlockedCharms?.length ?? 0}/${CHARM_CATALOG.length})`,
+                label: `Charms & Final KOs (${profile?.unlockedCharms?.length ?? 0}/${CHARM_CATALOG.length})`,
                 icon: Award,
               },
               { id: 'leaderboard', label: 'Leaderboard', icon: Crown },
@@ -416,7 +451,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               )}
 
               {feedback && (
-                <div className="rounded-lg bg-emerald-50 border border-emerald-300 px-3.5 py-2 text-xs font-semibold text-emerald-800">
+                <div
+                  role={feedbackIsError ? 'alert' : 'status'}
+                  data-testid="profile-feedback-banner"
+                  className={`rounded-lg border px-3.5 py-2 text-xs font-semibold ${
+                    feedbackIsError
+                      ? 'bg-rose-50 border-rose-300 text-rose-800'
+                      : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  }`}
+                >
                   {feedback}
                 </div>
               )}
@@ -594,30 +637,41 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     )}
                   </div>
 
-                  {/* Compact Single-Row Active Charm Strip */}
-                  <div className="rounded-xl bg-amber-50/70 border border-amber-200 px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Sparkles className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
-                      <span className="font-bold text-slate-800 shrink-0">Active Charm:</span>
-                      {!charmsEnabled ? (
-                        <span className="text-slate-500">Disabled by Arena Admin</span>
-                      ) : equippedCharm ? (
-                        <span className="text-slate-900 truncate">
-                          <strong>{equippedCharm.name}</strong>{' '}
-                          <span className="font-mono text-amber-800">({equippedCharm.shortPerk})</span>
-                        </span>
-                      ) : (
-                        <span className="text-slate-600 truncate">
-                          None equipped ({profile.unlockedCharms?.length ?? 0}/{CHARM_CATALOG.length} unlocked)
-                        </span>
-                      )}
+                  {/* Compact Active Charm & Active Final KO Strip */}
+                  <div className="rounded-xl bg-amber-50/70 border border-amber-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Sparkles className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+                        <span className="font-bold text-slate-800 shrink-0">Charm:</span>
+                        {!charmsEnabled ? (
+                          <span className="text-slate-500">Paused by Admin</span>
+                        ) : equippedCharm ? (
+                          <span className="text-slate-900 truncate">
+                            <strong>{equippedCharm.name}</strong>{' '}
+                            <span className="font-mono text-amber-800">({equippedCharm.shortPerk})</span>
+                          </span>
+                        ) : (
+                          <span className="text-slate-600">None</span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Flame className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                        <span className="font-bold text-slate-800 shrink-0">Final KO:</span>
+                        {equippedFinalKo ? (
+                          <span className="text-slate-900 truncate">
+                            <strong>{equippedFinalKo.name}</strong>
+                          </span>
+                        ) : (
+                          <span className="text-slate-600">Default</span>
+                        )}
+                      </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => setTab('badges')}
                       className="font-bold text-amber-800 hover:text-amber-600 shrink-0 cursor-pointer whitespace-nowrap"
                     >
-                      Manage Charms →
+                      Equip Charms &amp; KOs →
                     </button>
                   </div>
 
@@ -799,7 +853,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {CHARM_CATALOG.map((charm) => {
-                        const unlocked = (profile.unlockedCharms ?? []).includes(charm.id);
+                        const unlocked = isRoleAdmin || (profile.unlockedCharms ?? []).includes(charm.id);
                         const equipped = charmsEnabled && profile.equippedCharmId === charm.id;
                         return (
                           <div
@@ -844,6 +898,86 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                                 {equipped ? 'Equipped' : 'Equip'}
                               </button>
                             )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* FINAL KO FINISHES (5 Milestone Animations with Try & Equip) */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-display text-sm font-bold text-slate-900">
+                        Final KO Finishes ({isRoleAdmin ? FINAL_KO_CATALOG.length : (profile.unlockedFinalKos?.length ?? 0)}/{FINAL_KO_CATALOG.length})
+                      </h3>
+                      <span className="text-[11px] text-slate-500">
+                        Plays on your match-winning KO blow · Try any finisher
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {FINAL_KO_CATALOG.map((ko) => {
+                        const unlocked = isRoleAdmin || (profile.unlockedFinalKos ?? []).includes(ko.id);
+                        const equipped = profile.equippedFinalKoId === ko.id;
+                        return (
+                          <div
+                            key={ko.id}
+                            data-testid={`final-ko-card-${ko.id}`}
+                            className={`rounded-xl border-2 p-3.5 flex flex-col justify-between gap-2.5 transition-colors ${
+                              equipped
+                                ? 'bg-amber-50/90 border-amber-500'
+                                : unlocked
+                                ? 'bg-white border-emerald-300'
+                                : 'bg-slate-50 border-slate-200'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: ko.accentColor }}
+                                />
+                                <span className="font-display text-sm font-bold text-slate-900">
+                                  {ko.name}
+                                </span>
+                                <span className="text-[11px] font-mono font-semibold text-slate-500">
+                                  · {ko.subtitle}
+                                </span>
+                              </div>
+                              <div className="text-xs text-slate-600 mt-1 leading-relaxed">
+                                {ko.description}
+                              </div>
+                              {!unlocked && (
+                                <div className="text-[11px] font-mono text-slate-500 mt-1">
+                                  Unlock: {ko.unlockHint}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex items-center justify-end gap-2 pt-1">
+                              <button
+                                type="button"
+                                data-testid={`try-final-ko-${ko.id}`}
+                                onClick={() => setPreviewKoId(ko.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-bold text-slate-800 cursor-pointer"
+                              >
+                                <Play className="w-3 h-3" aria-hidden="true" />
+                                Try
+                              </button>
+                              {unlocked && onSelectFinalKo && (
+                                <button
+                                  type="button"
+                                  disabled={koBusy}
+                                  data-testid={`equip-final-ko-${ko.id}`}
+                                  onClick={() => void handleToggleFinalKo(ko.id)}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                                    equipped
+                                      ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                                      : 'bg-slate-900 text-white hover:bg-slate-800 disabled:bg-slate-300'
+                                  }`}
+                                >
+                                  {equipped ? 'Equipped' : 'Equip'}
+                                </button>
+                              )}
+                            </div>
                           </div>
                         );
                       })}
@@ -1018,6 +1152,19 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           )}
         </div>
       </div>
+
+      <FinalKoPreviewModal
+        koId={previewKoId}
+        playerName={profile?.displayName ?? 'Duelist'}
+        unlocked={Boolean(
+          previewKoId &&
+            (isRoleAdmin || (profile?.unlockedFinalKos ?? []).includes(previewKoId)),
+        )}
+        equipped={Boolean(previewKoId && profile?.equippedFinalKoId === previewKoId)}
+        busy={koBusy}
+        onClose={() => setPreviewKoId(null)}
+        onEquip={onSelectFinalKo ? handleToggleFinalKo : undefined}
+      />
     </div>
   );
 };

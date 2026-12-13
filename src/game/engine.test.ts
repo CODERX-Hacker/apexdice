@@ -8,9 +8,11 @@ import {
   MAX_ACTIVE_SKILLS,
   MAX_ATTACK_LEVEL,
 } from './catalog';
+import { resolveFinalKoDirection, resolveFinalKoMoveId } from './finalKoRenderer';
 import {
   canAffordAction,
   claimTossReward,
+  computeConditionalBlockHeal,
   continueToNextClash,
   createInitialMatch,
   drawRandomActiveSkills,
@@ -159,20 +161,31 @@ test('Direct HP damage applies immediately, Heal caps at Max HP, and HP never dr
   assert.equal(sDirect.lastClash?.damageDealt, 6);
   assert.equal(sDirect.players.p2.hp, 34);
 
-  // Healing skill (1.4 Vital Potion: Potion + Shield) caps strictly at Max HP & defends
-  let sHeal = enterBattleReady(30);
-  sHeal.players.p1.attacks.push({ code: '1.4', level: 1 });
-  sHeal.players.p1.activeSkills = ['0.0', '1.4'];
-  sHeal.players.p1.hp = 29; // Only 1 HP missing
-  sHeal = selectPlayerAttack(sHeal, 'p1', '1.4');
-  // P1 rolls 6 Shield + Heal +3 (0.99), P2 rolls 1 Attack (0.0) -> P1 blocks Attack (0 dmg) & heals capped at +1 HP (30/30)
-  sHeal = resolveSimultaneousClash(sHeal, sequenceRng([0.99, 0.0]));
-  assert.equal(sHeal.players.p1.hp, 30, 'HP must be capped strictly at Max HP');
-  assert.equal(sHeal.lastClash?.p1Hands.healedAmount, 1);
-  assert.equal(sHeal.lastClash?.p1Hands.healCount, 1);
-  assert.equal(sHeal.lastClash?.p1Hands.shieldCount, 1);
-  assert.equal(sHeal.lastClash?.p1Hands.swordCount, 0);
-  assert.equal(sHeal.lastClash?.shieldOutcome, 'blocked');
+  // Healing skill (1.4 Vital Potion: Potion + Shield) NEVER full-heals at 29/30 HP (leaves >= 1 HP below max)
+  let sHealNearFull = enterBattleReady(30);
+  sHealNearFull.players.p1.attacks.push({ code: '1.4', level: 1 });
+  sHealNearFull.players.p1.activeSkills = ['0.0', '1.4'];
+  sHealNearFull.players.p1.hp = 29; // Only 1 HP missing -> must NOT full-heal to 30/30
+  sHealNearFull = selectPlayerAttack(sHealNearFull, 'p1', '1.4');
+  sHealNearFull = resolveSimultaneousClash(sHealNearFull, sequenceRng([0.99, 0.0]));
+  assert.equal(sHealNearFull.players.p1.hp, 29, 'Heal must never full-heal to 100% Max HP');
+  assert.equal(sHealNearFull.lastClash?.p1Hands.healedAmount, 0);
+  assert.equal(sHealNearFull.lastClash?.shieldOutcome, 'blocked');
+
+  // Clean block (margin >= 2) while wounded heals partially and never full-heals
+  let sHealPartial = enterBattleReady(30);
+  sHealPartial.players.p1.attacks.push({ code: '1.4', level: 1 });
+  sHealPartial.players.p1.activeSkills = ['0.0', '1.4'];
+  sHealPartial.players.p1.hp = 20;
+  sHealPartial = selectPlayerAttack(sHealPartial, 'p1', '1.4');
+  // P1 rolls 6 Shield, P2 rolls 1 Sword -> margin 5 (>= 2) -> Clean Block heals +3 (20 -> 23)
+  sHealPartial = resolveSimultaneousClash(sHealPartial, sequenceRng([0.99, 0.0]));
+  assert.equal(sHealPartial.players.p1.hp, 23);
+  assert.equal(sHealPartial.lastClash?.p1Hands.healedAmount, 3);
+  assert.equal(sHealPartial.lastClash?.p1Hands.healCount, 1);
+  assert.equal(sHealPartial.lastClash?.p1Hands.shieldCount, 1);
+  assert.equal(sHealPartial.lastClash?.p1Hands.swordCount, 0);
+  assert.equal(sHealPartial.lastClash?.shieldOutcome, 'blocked');
 
   // Overkill never drops HP below 0
   let sOverkill = enterBattleReady(40);
@@ -275,7 +288,8 @@ test('triangular shop roll 6 spins, post-KO shop loop, and single-action AI sele
   assert.equal(state.phase, 'shop_roll');
   assert.equal(state.roundNumber, 2);
   assert.equal(state.players.p1.credits, p1CrBefore + 3);
-  assert.equal(state.players.p2.credits, p2CrBefore + 4);
+  assert.equal(state.players.p2.credits, p2CrBefore + 3);
+  assert.equal(state.players.p1.maxHp, state.players.p2.maxHp);
   assert.notEqual(state.roundModifier, 'standard');
 
   // Verify continueToNextClash, resolveAttackRoll, AI attack pick, and Coach advice
@@ -399,58 +413,158 @@ test('all 20 skills are balanced across Attack (sword), Block (shield), and Heal
   assert.ok(heals.length >= 4, 'At least 4 heal potion + shield skills');
   assert.equal(swords.length + shields.length + heals.length, 20);
 
-  // Case 1: Attack <= Shield -> Blocked (0 damage, sword hits shield and falls)
+  // Case 1: Attack <= Shield (margin 2) with Counter shield (2.3 Tower Shield) -> Blocked + Counter riposte!
   let sBlock = enterBattleReady(40);
-  sBlock.players.p2.attacks.push({ code: '2.3', level: 1 }); // 2.3 Tower Shield: 1D6 + 2 Block
+  sBlock.players.p2.attacks.push({ code: '2.3', level: 1 }); // 2.3 Tower Shield: Counter, 1D6 + 2 Block
   sBlock.players.p2.activeSkills = ['0.0', '2.3'];
   sBlock = selectPlayerAttack(sBlock, 'p1', '0.0'); // 1D6 Sword
   sBlock = selectPlayerAttack(sBlock, 'p2', '2.3');
-  // P1 rolls 4 (0.55 -> 4), P2 rolls 4 (0.55 -> 4+2=6 Shield) -> 4 <= 6 -> BLOCKED!
+  // P1 rolls 4 (0.55 -> 4), P2 rolls 4 (0.55 -> 4+2=6 Shield) -> 4 <= 6 (margin 2) -> BLOCKED + Counter 2 DMG to P1!
   sBlock = resolveSimultaneousClash(sBlock, sequenceRng([0.55, 0.55]));
   assert.equal(sBlock.lastClash?.shieldOutcome, 'blocked');
   assert.equal(sBlock.lastClash?.shieldDefenderSeat, 'p2');
   assert.equal(sBlock.lastClash?.damageDealt, 0);
   assert.equal(sBlock.lastClash?.damageBlocked, 4);
+  assert.equal(sBlock.lastClash?.counterDamageDealt, 2);
+  assert.equal(sBlock.lastClash?.classTriggered, 'Counter');
   assert.equal(sBlock.players.p2.hp, 40);
+  assert.equal(sBlock.players.p1.hp, 38);
   assert.equal(sBlock.lastClash?.p2Hands.shieldCount, 1);
   assert.equal(sBlock.lastClash?.p2Hands.swordCount, 0);
   assert.equal(sBlock.lastClash?.p2Hands.healCount, 0);
 
-  // Case 2: Attack > Shield -> Penetrated! Excess damage (atk - shield) hits defender
+  // Case 2: Overwhelm Sword (4.1 Titan Hammer) > Shield -> Penetrated + +2 Overwhelm breach bonus!
   let sPierce = enterBattleReady(40);
-  sPierce.players.p1.attacks.push({ code: '4.1', level: 1 }); // 4.1 Titan Hammer: 2D (6·5) + 4
+  sPierce.players.p1.attacks.push({ code: '4.1', level: 1 }); // 4.1 Titan Hammer: Overwhelm, 2D (6·5) + 4
   sPierce.players.p1.activeSkills = ['0.0', '4.1'];
   sPierce.players.p2.attacks.push({ code: '1.2', level: 1 }); // 1.2 Iron Buckler: 1D6 Block (re-spin 1)
   sPierce.players.p2.activeSkills = ['0.0', '1.2'];
   sPierce = selectPlayerAttack(sPierce, 'p1', '4.1');
   sPierce = selectPlayerAttack(sPierce, 'p2', '1.2');
-  // P1 rolls max [6, 5] + 4 = 15 Attack; P2 rolls [3] (no respin) -> 15 > 3 -> Pierces for 12 DMG!
+  // P1 rolls max [6, 5] + 4 = 15 Attack; P2 rolls [3] -> 15 - 3 = 12 + 2 (Overwhelm) = 14 DMG!
   sPierce = resolveSimultaneousClash(sPierce, sequenceRng([0.99, 0.99, 0.4]));
   assert.equal(sPierce.lastClash?.p1Roll.rawDamage, 15);
   assert.equal(sPierce.lastClash?.p2Roll.rawDamage, 3);
   assert.equal(sPierce.lastClash?.shieldOutcome, 'penetrated');
   assert.equal(sPierce.lastClash?.shieldDefenderSeat, 'p2');
   assert.equal(sPierce.lastClash?.damageBlocked, 3);
-  assert.equal(sPierce.lastClash?.damageDealt, 12);
-  assert.equal(sPierce.players.p2.hp, 28);
+  assert.equal(sPierce.lastClash?.damageDealt, 14);
+  assert.equal(sPierce.lastClash?.classTriggered, 'Overwhelm');
+  assert.equal(sPierce.players.p2.hp, 26);
 
-  // Case 3: Heal (Potion + Shield) heals before resolving penetration
+  // Case 3: Heavy hit (>5 DMG) piercing a Heal skill (1.4 Vital Potion) MUST cancel healing completely (0 HP healed!)
   let sHealPierce = enterBattleReady(30);
-  sHealPierce.players.p2.hp = 10;
-  sHealPierce.players.p1.attacks.push({ code: '4.1', level: 1 }); // 15 Attack on max
+  sHealPierce.players.p2.hp = 15;
+  sHealPierce.players.p1.attacks.push({ code: '4.1', level: 1 }); // Overwhelm, 15 Attack on max
   sHealPierce.players.p1.activeSkills = ['0.0', '4.1'];
-  sHealPierce.players.p2.attacks.push({ code: '1.4', level: 1 }); // Heal +3 & 1D6 Shield
+  sHealPierce.players.p2.attacks.push({ code: '1.4', level: 1 }); // Vital Potion: 1D6 Shield + Clean Block Heal +3
   sHealPierce.players.p2.activeSkills = ['0.0', '1.4'];
   sHealPierce = selectPlayerAttack(sHealPierce, 'p1', '4.1');
   sHealPierce = selectPlayerAttack(sHealPierce, 'p2', '1.4');
-  // P1 = 15, P2 Shield = 5 & Heal +3 -> 10 + 3 = 13 -> takes 15 - 5 = 10 -> P2 ends at 3 HP
+  // P1 = 15, P2 Shield = 5 -> 15 - 5 + 2 (Overwhelm) = 12 DMG (>5 DMG) -> 0 HP healed -> P2 ends at 3 HP
   sHealPierce = resolveSimultaneousClash(sHealPierce, sequenceRng([0.99, 0.99, 0.7]));
   assert.equal(sHealPierce.lastClash?.p2Hands.healCount, 1);
   assert.equal(sHealPierce.lastClash?.p2Hands.shieldCount, 1);
-  assert.equal(sHealPierce.lastClash?.p2Hands.healedAmount, 3);
+  assert.equal(sHealPierce.lastClash?.p2Hands.healedAmount, 0, 'Taking >5 DMG must cancel healing');
   assert.equal(sHealPierce.lastClash?.shieldOutcome, 'penetrated');
-  assert.equal(sHealPierce.lastClash?.damageDealt, 10);
+  assert.equal(sHealPierce.lastClash?.damageDealt, 12);
   assert.equal(sHealPierce.players.p2.hp, 3);
+  assert.ok(sHealPierce.lastClash?.summary.includes('>5 DMG'));
+});
+
+test('conditional Heal rules: impossible on >5 DMG or penetration, 0 on tight block/standoff, partial non-full on clean block; plus Crit & Overwhelm chip', () => {
+  // Unit assertions on computeConditionalBlockHeal
+  assert.equal(
+    computeConditionalBlockHeal({
+      rawHeal: 5,
+      currentHp: 12,
+      maxHp: 30,
+      shieldOutcome: 'penetrated',
+      atkPower: 12,
+      defShield: 4,
+      damageTaken: 8,
+    }).reason,
+    'heavy_damage',
+  );
+  assert.equal(
+    computeConditionalBlockHeal({
+      rawHeal: 5,
+      currentHp: 12,
+      maxHp: 30,
+      shieldOutcome: 'blocked',
+      atkPower: 5,
+      defShield: 6,
+      damageTaken: 0,
+    }).reason,
+    'tight_block',
+  );
+  assert.equal(
+    computeConditionalBlockHeal({
+      rawHeal: 8,
+      currentHp: 28,
+      maxHp: 30,
+      shieldOutcome: 'blocked',
+      atkPower: 2,
+      defShield: 6,
+      damageTaken: 0,
+    }).healed,
+    1,
+    'Must never restore to 100% Max HP (28 -> 29, not 30)',
+  );
+
+  // Tight block (4 vs 5, margin 1) with 1.4 Vital Potion blocks 0 DMG but does NOT trigger heal
+  let sTight = enterBattleReady(30);
+  sTight.players.p2.hp = 18;
+  sTight.players.p2.attacks.push({ code: '1.4', level: 1 });
+  sTight.players.p2.activeSkills = ['0.0', '1.4'];
+  sTight = selectPlayerAttack(sTight, 'p1', '0.0');
+  sTight = selectPlayerAttack(sTight, 'p2', '1.4');
+  // P1 rolls 4 (0.55), P2 rolls 5 (0.7) -> margin 1 -> blocked, 0 HP healed
+  sTight = resolveSimultaneousClash(sTight, sequenceRng([0.55, 0.7]));
+  assert.equal(sTight.lastClash?.shieldOutcome, 'blocked');
+  assert.equal(sTight.lastClash?.damageDealt, 0);
+  assert.equal(sTight.lastClash?.p2Hands.healedAmount, 0);
+  assert.equal(sTight.players.p2.hp, 18);
+
+  // Defensive Standoff (Heal vs Shield) -> 0 HP healed
+  let sStandoff = enterBattleReady(30);
+  sStandoff.players.p1.hp = 15;
+  sStandoff.players.p1.attacks.push({ code: '1.4', level: 1 });
+  sStandoff.players.p1.activeSkills = ['0.0', '1.4'];
+  sStandoff.players.p2.attacks.push({ code: '1.2', level: 1 });
+  sStandoff.players.p2.activeSkills = ['0.0', '1.2'];
+  sStandoff = selectPlayerAttack(sStandoff, 'p1', '1.4');
+  sStandoff = selectPlayerAttack(sStandoff, 'p2', '1.2');
+  sStandoff = resolveSimultaneousClash(sStandoff, sequenceRng([0.9, 0.4]));
+  assert.equal(sStandoff.lastClash?.p1Hands.healedAmount, 0);
+  assert.equal(sStandoff.players.p1.hp, 15);
+
+  // Crit class (1.3 Precision Strike) rolling natural 6 triggers +3 Crit bonus DMG
+  let sCrit = enterBattleReady(40);
+  sCrit.players.p1.attacks.push({ code: '1.3', level: 1 });
+  sCrit.players.p1.activeSkills = ['0.0', '1.3'];
+  sCrit = selectPlayerAttack(sCrit, 'p1', '1.3');
+  sCrit = selectPlayerAttack(sCrit, 'p2', '0.0');
+  // P1 base 6 (0.99) + bonus die 2 (0.2) = 8 rawDamage; P2 rolls 1 (0.0) -> +3 Crit = 11 DMG!
+  sCrit = resolveSimultaneousClash(sCrit, sequenceRng([0.99, 0.2, 0.0]));
+  assert.equal(sCrit.lastClash?.classTriggered, 'Crit');
+  assert.equal(sCrit.lastClash?.damageDealt, 11);
+  assert.equal(sCrit.players.p2.hp, 29);
+
+  // Overwhelm tight block chip (2.1 Heavy Cross vs 2.3 Tower Shield: 4 vs 5, margin 1 -> 2 chip DMG)
+  let sChip = enterBattleReady(40);
+  sChip.players.p1.attacks.push({ code: '2.1', level: 1 }); // Overwhelm, 1D6 + 2
+  sChip.players.p1.activeSkills = ['0.0', '2.1'];
+  sChip.players.p2.attacks.push({ code: '2.3', level: 1 }); // Counter, 1D6 + 2 Block
+  sChip.players.p2.activeSkills = ['0.0', '2.3'];
+  sChip = selectPlayerAttack(sChip, 'p1', '2.1');
+  sChip = selectPlayerAttack(sChip, 'p2', '2.3');
+  // P1 rolls 2 + 2 = 4; P2 rolls 3 + 2 = 5 -> tight block (margin 1) -> Overwhelm chips 2 DMG!
+  sChip = resolveSimultaneousClash(sChip, sequenceRng([0.2, 0.4]));
+  assert.equal(sChip.lastClash?.shieldOutcome, 'blocked');
+  assert.equal(sChip.lastClash?.classTriggered, 'Overwhelm');
+  assert.equal(sChip.lastClash?.damageDealt, 2);
+  assert.equal(sChip.players.p2.hp, 38);
 });
 
 test('weighted shop spins make Tier 3-4 strong moves rare while Lucky Clover boosts luck', () => {
@@ -497,10 +611,12 @@ test('weighted shop spins make Tier 3-4 strong moves rare while Lucky Clover boo
   assert.ok(luckStrong > baseStrong, `Expected Lucky Clover strong moves (${luckStrong}) > base (${baseStrong})`);
 });
 
-test('equipped Profile Charms apply starting credits, sword/shield roll bonus, and heal bonus', () => {
-  // 1. Gilded Coin: +1 starting credit
+test('equipped Profile Charms enforce equal starting credits while applying sword/shield roll bonus and heal bonus', () => {
+  // 1. Gilded Coin: equal starting credits (shop tier luck instead of extra credits)
   const gildedMatch = createInitialMatch(DEFAULT_MATCH_CONFIG, 'ai', 'P1', 'AI', 'tactician', 'gilded_coin');
-  assert.equal(gildedMatch.players.p1.credits, DEFAULT_MATCH_CONFIG.startingCredits + 1);
+  assert.equal(gildedMatch.players.p1.credits, DEFAULT_MATCH_CONFIG.startingCredits);
+  assert.equal(gildedMatch.players.p1.credits, gildedMatch.players.p2.credits);
+  assert.equal(gildedMatch.players.p1.maxHp, gildedMatch.players.p2.maxHp);
   assert.equal(gildedMatch.activeCharms?.p1, 'gilded_coin');
 
   // 2. Crimson Edge: +1 Sword power on Sword Attack
@@ -540,6 +656,41 @@ test('equipped Profile Charms apply starting credits, sword/shield roll bonus, a
   sHeal = resolveSimultaneousClash(sHeal, sequenceRng([0.9, 0.0]));
   assert.equal(sHeal.lastClash?.p1Hands.healedAmount, 4);
   assert.equal(sHeal.players.p1.hp, 24);
+});
+
+test('Final KO direction & finisher resolver: right killed -> left performs, left killed -> right performs, and always resolves a finisher for both sides', () => {
+  const rightKilled = resolveFinalKoDirection({ p1Hp: 14, p2Hp: 0, matchWinner: 'p1', clashWinner: 'p1' });
+  assert.deepEqual(rightKilled, { killerSeat: 'p1', victimSeat: 'p2', attackerSide: 'left' });
+
+  const leftKilled = resolveFinalKoDirection({ p1Hp: 0, p2Hp: 19, matchWinner: 'p2', clashWinner: 'p2' });
+  assert.deepEqual(leftKilled, { killerSeat: 'p2', victimSeat: 'p1', attackerSide: 'right' });
+
+  const counterKillLeft = resolveFinalKoDirection({ p1Hp: 0, p2Hp: 8, matchWinner: 'p2', clashWinner: 'tie' });
+  assert.deepEqual(counterKillLeft, { killerSeat: 'p2', victimSeat: 'p1', attackerSide: 'right' });
+
+  assert.equal(
+    resolveFinalKoMoveId({
+      killerSeat: 'p2',
+      activeFinalKos: { p1: 'meteor_sunder', p2: 'void_tempest' },
+      clashFinalKoId: 'solar_guillotine',
+    }),
+    'solar_guillotine',
+  );
+
+  assert.equal(
+    resolveFinalKoMoveId({
+      killerSeat: 'p2',
+      activeFinalKos: { p1: 'meteor_sunder', p2: 'thunder_sovereign' },
+    }),
+    'thunder_sovereign',
+  );
+
+  const fallbackKo = resolveFinalKoMoveId({
+    killerSeat: 'p2',
+    activeFinalKos: { p1: 'meteor_sunder', p2: null },
+    seed: 12,
+  });
+  assert.ok(typeof fallbackKo === 'string' && fallbackKo.length > 0);
 });
 
 

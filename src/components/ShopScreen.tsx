@@ -14,7 +14,7 @@ import {
   Sparkles,
   Sword,
 } from 'lucide-react';
-import { getAttackSpec, getRoundModifier, MAX_ACTIVE_SKILLS, MAX_ATTACK_LEVEL } from '../game/catalog';
+import { ATTACK_CLASS_META, getAttackSpec, getRoundModifier, MAX_ACTIVE_SKILLS, MAX_ATTACK_LEVEL } from '../game/catalog';
 import { canAffordAction, isStarterCode } from '../game/engine';
 import { GameState, HandItemKind } from '../game/types';
 import { TriangularDieSvg } from './DiceVisuals';
@@ -289,15 +289,23 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="font-display text-lg font-bold text-slate-900 leading-tight truncate">
                     {spec.name}
                   </div>
                   <HandKindTag kind={spec.handKind} />
                 </div>
-                <div className="font-mono text-sm font-bold text-emerald-700 tabular-nums">
-                  Lv.{displayLv} · {lvSpec.formulaLabel}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    title={ATTACK_CLASS_META[spec.attackClass].shortRule}
+                    className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold uppercase tracking-wide ${ATTACK_CLASS_META[spec.attackClass].badgeClass}`}
+                  >
+                    Class: {ATTACK_CLASS_META[spec.attackClass].label}
+                  </span>
+                  <span className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
+                    Lv.{displayLv} · {lvSpec.formulaLabel}
+                  </span>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">{lvSpec.effectSummary}</p>
               </div>

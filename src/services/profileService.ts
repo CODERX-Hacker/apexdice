@@ -47,12 +47,16 @@ import {
   buildMaxedProfileStats,
   createDefaultProfile,
   DEFAULT_ARENA_GLOBAL_CONFIG,
+  FINAL_KO_CATALOG,
   getCharmSpec,
+  getFinalKoSpec,
   isFirebaseAdminUser,
   MatchHistoryEntry,
   MatchOutcomePayload,
   mergeLeaderboardEntries,
   NameStyleId,
+  normalizeFinalKoId,
+  normalizeFinalKoList,
   OWNER_DISPLAY_NAME,
   PlayerProfile,
   sanitizeArenaGlobalConfig,
@@ -170,6 +174,8 @@ function readLocalProfile(): PlayerProfile | null {
         typeof parsed.equippedCharmId === 'string' && getCharmSpec(parsed.equippedCharmId)
           ? parsed.equippedCharmId
           : null,
+      unlockedFinalKos: normalizeFinalKoList(parsed.unlockedFinalKos),
+      equippedFinalKoId: normalizeFinalKoId(parsed.equippedFinalKoId),
     };
   } catch {
     return null;
@@ -272,6 +278,8 @@ function toFirestoreProfileFields(p: PlayerProfile) {
     unlockedBadges: p.unlockedBadges.slice(0, 20),
     unlockedCharms: (p.unlockedCharms ?? []).slice(0, 12),
     equippedCharmId: getCharmSpec(p.equippedCharmId)?.id ?? null,
+    unlockedFinalKos: normalizeFinalKoList(p.unlockedFinalKos),
+    equippedFinalKoId: normalizeFinalKoId(p.equippedFinalKoId),
     isBanned: Boolean(p.isBanned),
     banReason: String(p.banReason ?? '').slice(0, 200),
     adminNote: String(p.adminNote ?? '').slice(0, 240),
@@ -317,6 +325,10 @@ function docToProfile(raw: Record<string, unknown>, fallbackUid: string): Player
       typeof raw.equippedCharmId === 'string' && getCharmSpec(raw.equippedCharmId)
         ? raw.equippedCharmId
         : null,
+    unlockedFinalKos: normalizeFinalKoList(raw.unlockedFinalKos),
+    equippedFinalKoId: normalizeFinalKoId(
+      typeof raw.equippedFinalKoId === 'string' ? raw.equippedFinalKoId : null,
+    ),
     isBanned: Boolean(raw.isBanned),
     banReason: String(raw.banReason ?? ''),
     adminNote: String(raw.adminNote ?? ''),
@@ -370,13 +382,13 @@ async function runLoadOrCreateCloudProfile(
       const maxed = buildMaxedProfileStats(
         { ...loaded, accountType: 'google', role: 'admin' },
         ownerLabel,
-        { asAdminOwner: true },
+        { asAdminOwner: true, preserveEquipped: true },
       );
       const needsSync =
         loaded.rating < 2950 ||
         loaded.role !== 'admin' ||
-        loaded.avatarId !== 'sovereign' ||
         loaded.unlockedCharms.length < maxed.unlockedCharms.length ||
+        (loaded.unlockedFinalKos?.length ?? 0) < (maxed.unlockedFinalKos?.length ?? FINAL_KO_CATALOG.length) ||
         loaded.unlockedBadges.length < maxed.unlockedBadges.length ||
         loaded.displayName !== maxed.displayName;
       if (needsSync) {
@@ -411,6 +423,8 @@ async function runLoadOrCreateCloudProfile(
             unlockedBadges: safe.unlockedBadges,
             unlockedCharms: safe.unlockedCharms,
             equippedCharmId: safe.equippedCharmId,
+            unlockedFinalKos: safe.unlockedFinalKos,
+            equippedFinalKoId: safe.equippedFinalKoId,
             updatedAt: serverTimestamp(),
           });
         } catch (error) {
@@ -986,7 +1000,8 @@ export async function updateProfileIdentity(
     nameStyle?: NameStyleId;
   },
 ): Promise<PlayerProfile> {
-  const isOwnerAdmin = sanitizeRole(profile.role) === 'admin' || isFirebaseAdminUser(user);
+  const effectiveUser = user ?? auth.currentUser;
+  const isOwnerAdmin = sanitizeRole(profile.role) === 'admin' || isFirebaseAdminUser(effectiveUser);
   const nextAvatar = sanitizeAvatarId(updates.avatarId, isOwnerAdmin);
   const requestedStyle = sanitizeNameStyle(updates.nameStyle ?? profile.nameStyle);
   const nextStyle: NameStyleId =
@@ -1001,14 +1016,21 @@ export async function updateProfileIdentity(
   };
 
   const guestSession = getActiveGuestSession();
-  const isGuestCloud = !user && guestSession && guestSession.uid === profile.uid;
+  const isGuestCloud = !effectiveUser && guestSession && guestSession.uid === profile.uid;
 
-  if (profile.uid === LOCAL_GUEST_UID || (!user && !isGuestCloud)) {
+  if (profile.uid === LOCAL_GUEST_UID || (!effectiveUser && !isGuestCloud)) {
     writeLocalProfile(next);
     return next;
   }
 
   const path = `profiles/${profile.uid}`;
+  const payload = {
+    displayName: next.displayName,
+    titleTag: next.titleTag,
+    nameStyle: next.nameStyle ?? 'default',
+    avatarId: next.avatarId,
+    updatedAt: serverTimestamp(),
+  };
   try {
     if (isGuestCloud && guestSession) {
       const batch = writeBatch(db);
@@ -1017,25 +1039,13 @@ export async function updateProfileIdentity(
         secret: guestSession.authSecret,
         updatedAt: serverTimestamp(),
       });
-      batch.update(doc(db, 'profiles', profile.uid), {
-        displayName: next.displayName,
-        titleTag: next.titleTag,
-        nameStyle: next.nameStyle ?? 'default',
-        avatarId: next.avatarId,
-        updatedAt: serverTimestamp(),
-      });
+      batch.update(doc(db, 'profiles', profile.uid), payload);
       await batch.commit();
     } else {
-      await updateDoc(doc(db, 'profiles', profile.uid), {
-        displayName: next.displayName,
-        titleTag: next.titleTag,
-        nameStyle: next.nameStyle ?? 'default',
-        avatarId: next.avatarId,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(doc(db, 'profiles', profile.uid), payload);
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path, payload);
   }
   return next;
 }
@@ -1045,25 +1055,41 @@ export async function updateEquippedCharm(
   user: User | null,
   charmId: string | null,
 ): Promise<PlayerProfile> {
-  const validCharmId =
-    charmId && profile.unlockedCharms.includes(charmId) && getCharmSpec(charmId)
-      ? charmId
-      : null;
+  const effectiveUser = user ?? auth.currentUser;
+  const isOwnerAdmin = sanitizeRole(profile.role) === 'admin' || isFirebaseAdminUser(effectiveUser);
+  const currentUnlocked = profile.unlockedCharms ?? [];
+  const canUseCharm = Boolean(
+    charmId && getCharmSpec(charmId) && (currentUnlocked.includes(charmId) || isOwnerAdmin),
+  );
+  const validCharmId = canUseCharm ? charmId : null;
+  const nextUnlocked =
+    validCharmId && !currentUnlocked.includes(validCharmId)
+      ? [...currentUnlocked, validCharmId].slice(0, 12)
+      : currentUnlocked;
 
   const next: PlayerProfile = {
     ...profile,
+    unlockedCharms: nextUnlocked,
     equippedCharmId: validCharmId,
   };
 
   const guestSession = getActiveGuestSession();
-  const isGuestCloud = !user && guestSession && guestSession.uid === profile.uid;
+  const isGuestCloud = !effectiveUser && guestSession && guestSession.uid === profile.uid;
 
-  if (profile.uid === LOCAL_GUEST_UID || (!user && !isGuestCloud)) {
+  if (profile.uid === LOCAL_GUEST_UID || (!effectiveUser && !isGuestCloud)) {
     writeLocalProfile(next);
     return next;
   }
 
   const path = `profiles/${profile.uid}`;
+  const payload: Record<string, unknown> = {
+    equippedCharmId: validCharmId,
+    updatedAt: serverTimestamp(),
+  };
+  if (nextUnlocked.length !== currentUnlocked.length) {
+    payload.unlockedCharms = nextUnlocked;
+  }
+
   try {
     if (isGuestCloud && guestSession) {
       const batch = writeBatch(db);
@@ -1072,19 +1098,73 @@ export async function updateEquippedCharm(
         secret: guestSession.authSecret,
         updatedAt: serverTimestamp(),
       });
-      batch.update(doc(db, 'profiles', profile.uid), {
-        equippedCharmId: validCharmId,
-        updatedAt: serverTimestamp(),
-      });
+      batch.update(doc(db, 'profiles', profile.uid), payload);
       await batch.commit();
     } else {
-      await updateDoc(doc(db, 'profiles', profile.uid), {
-        equippedCharmId: validCharmId,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(doc(db, 'profiles', profile.uid), payload);
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path, payload);
+  }
+  return next;
+}
+
+export async function updateEquippedFinalKo(
+  profile: PlayerProfile,
+  user: User | null,
+  finalKoId: string | null,
+): Promise<PlayerProfile> {
+  const effectiveUser = user ?? auth.currentUser;
+  const isOwnerAdmin = sanitizeRole(profile.role) === 'admin' || isFirebaseAdminUser(effectiveUser);
+  const currentUnlocked = normalizeFinalKoList(profile.unlockedFinalKos);
+  const normalizedTarget = normalizeFinalKoId(finalKoId);
+  const canUseKo = Boolean(
+    normalizedTarget && (currentUnlocked.includes(normalizedTarget) || isOwnerAdmin),
+  );
+  const validKoId = canUseKo ? normalizedTarget : null;
+  const nextUnlocked =
+    validKoId && !currentUnlocked.includes(validKoId)
+      ? [...currentUnlocked, validKoId].slice(0, 12)
+      : currentUnlocked;
+
+  const next: PlayerProfile = {
+    ...profile,
+    unlockedFinalKos: nextUnlocked,
+    equippedFinalKoId: validKoId,
+  };
+
+  const guestSession = getActiveGuestSession();
+  const isGuestCloud = !effectiveUser && guestSession && guestSession.uid === profile.uid;
+
+  if (profile.uid === LOCAL_GUEST_UID || (!effectiveUser && !isGuestCloud)) {
+    writeLocalProfile(next);
+    return next;
+  }
+
+  const path = `profiles/${profile.uid}`;
+  const payload: Record<string, unknown> = {
+    equippedFinalKoId: validKoId,
+    updatedAt: serverTimestamp(),
+  };
+  if (nextUnlocked.length !== currentUnlocked.length) {
+    payload.unlockedFinalKos = nextUnlocked;
+  }
+
+  try {
+    if (isGuestCloud && guestSession) {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'guestProofs', guestSession.uid), {
+        uid: guestSession.uid,
+        secret: guestSession.authSecret,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'profiles', profile.uid), payload);
+      await batch.commit();
+    } else {
+      await updateDoc(doc(db, 'profiles', profile.uid), payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path, payload);
   }
   return next;
 }
@@ -1132,6 +1212,8 @@ export async function recordMatchOutcomeToProfile(
     unlockedBadges: fields.unlockedBadges,
     unlockedCharms: fields.unlockedCharms,
     equippedCharmId: fields.equippedCharmId,
+    unlockedFinalKos: fields.unlockedFinalKos,
+    equippedFinalKoId: fields.equippedFinalKoId,
     updatedAt: serverTimestamp(),
   };
 
@@ -1321,43 +1403,46 @@ export async function updatePlayerProfileAdmin(
 ): Promise<PlayerProfile> {
   const path = `profiles/${targetUid}`;
   const safe = toFirestoreProfileFields({ ...nextProfile, uid: targetUid });
+  const payload = {
+    displayName: safe.displayName,
+    titleTag: safe.titleTag,
+    nameStyle: safe.nameStyle,
+    role: safe.role,
+    avatarId: safe.avatarId,
+    isPublic: safe.isPublic,
+    rating: safe.rating,
+    matchesPlayed: safe.matchesPlayed,
+    matchesWon: safe.matchesWon,
+    matchesLost: safe.matchesLost,
+    kills: safe.kills,
+    deaths: safe.deaths,
+    clashesPlayed: safe.clashesPlayed,
+    clashesWon: safe.clashesWon,
+    clashesParried: safe.clashesParried,
+    totalDamageDealt: safe.totalDamageDealt,
+    totalDamageBlocked: safe.totalDamageBlocked,
+    totalHealed: safe.totalHealed,
+    biggestRoll: safe.biggestRoll,
+    bestWinStreak: safe.bestWinStreak,
+    currentWinStreak: safe.currentWinStreak,
+    coinTossWins: safe.coinTossWins,
+    coinTossTotal: safe.coinTossTotal,
+    favoriteSkill: safe.favoriteSkill,
+    unlockedBadges: safe.unlockedBadges,
+    unlockedCharms: safe.unlockedCharms,
+    equippedCharmId: safe.equippedCharmId,
+    unlockedFinalKos: safe.unlockedFinalKos,
+    equippedFinalKoId: safe.equippedFinalKoId,
+    isBanned: safe.isBanned,
+    banReason: safe.banReason,
+    adminNote: safe.adminNote,
+    updatedAt: serverTimestamp(),
+  };
   try {
-    await updateDoc(doc(db, 'profiles', targetUid), {
-      displayName: safe.displayName,
-      titleTag: safe.titleTag,
-      nameStyle: safe.nameStyle,
-      role: safe.role,
-      avatarId: safe.avatarId,
-      isPublic: safe.isPublic,
-      rating: safe.rating,
-      matchesPlayed: safe.matchesPlayed,
-      matchesWon: safe.matchesWon,
-      matchesLost: safe.matchesLost,
-      kills: safe.kills,
-      deaths: safe.deaths,
-      clashesPlayed: safe.clashesPlayed,
-      clashesWon: safe.clashesWon,
-      clashesParried: safe.clashesParried,
-      totalDamageDealt: safe.totalDamageDealt,
-      totalDamageBlocked: safe.totalDamageBlocked,
-      totalHealed: safe.totalHealed,
-      biggestRoll: safe.biggestRoll,
-      bestWinStreak: safe.bestWinStreak,
-      currentWinStreak: safe.currentWinStreak,
-      coinTossWins: safe.coinTossWins,
-      coinTossTotal: safe.coinTossTotal,
-      favoriteSkill: safe.favoriteSkill,
-      unlockedBadges: safe.unlockedBadges,
-      unlockedCharms: safe.unlockedCharms,
-      equippedCharmId: safe.equippedCharmId,
-      isBanned: safe.isBanned,
-      banReason: safe.banReason,
-      adminNote: safe.adminNote,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'profiles', targetUid), payload);
     return { ...nextProfile, ...safe };
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path, payload);
   }
 }
 

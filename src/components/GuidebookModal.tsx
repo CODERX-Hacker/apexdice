@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, CheckCircle2, FlaskConical, Search, Shield, ShieldAlert, Sword, X } from 'lucide-react';
-import { ATTACK_CATALOG, STARTER_ATTACK } from '../game/catalog';
+import { ATTACK_CATALOG, ATTACK_CLASS_META, STARTER_ATTACK } from '../game/catalog';
 
 interface GuidebookModalProps {
   open: boolean;
@@ -23,6 +23,7 @@ export const GuidebookModal: React.FC<GuidebookModalProps> = ({ open, onClose })
         atk.code.includes(q) ||
         atk.name.toLowerCase().includes(q) ||
         atk.role.toLowerCase().includes(q) ||
+        atk.attackClass.toLowerCase().includes(q) ||
         atk.description.toLowerCase().includes(q)
       );
     });
@@ -87,7 +88,7 @@ export const GuidebookModal: React.FC<GuidebookModalProps> = ({ open, onClose })
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="rounded-xl bg-amber-50/60 border border-amber-300 p-4 space-y-2">
                   <h3 className="font-display text-base font-bold text-amber-800">
-                    1. 3D Cricket Coin Flip &amp; Stepped Dice Shop
+                    1. 3D Coin Flip &amp; Stepped Dice Shop
                   </h3>
                   <p>
                     Every match opens with a <strong>3D Orbit Coin Flip</strong> to decide first
@@ -114,12 +115,13 @@ export const GuidebookModal: React.FC<GuidebookModalProps> = ({ open, onClose })
 
                 <div className="rounded-xl bg-rose-50/60 border border-rose-300 p-4 space-y-2">
                   <h3 className="font-display text-base font-bold text-rose-800">
-                    3. Attack (Sword), Block (Shield) &amp; Heal (Potion + Shield)
+                    3. Attack Classes (Overwhelm, Crit, Counter &amp; Vital)
                   </h3>
                   <p>
-                    • <strong>Sword vs Sword:</strong> Diff 0–1 parries for <strong>0 DMG</strong>; Diff 2+ hits directly and sticks!
-                    <br />• <strong>Shield Block:</strong> Deflects any Attack ≤ your Shield roll (sword bounces &amp; falls). If Attack &gt; Shield, the Shield breaks and excess damage hits!
-                    <br />• <strong>Heal:</strong> Drinks a glowing Potion (+HP) while holding a Shield to guard!
+                    • <strong>Overwhelm:</strong> Piercing a Shield deals <strong>+2 breach DMG</strong>; tight blocks (margin ≤1) still bleed <strong>2 chip DMG</strong>!
+                    <br />• <strong>Crit:</strong> Rolling a natural <strong>6</strong> adds <strong>+3 Critical DMG</strong> on winning strikes or shield breaches!
+                    <br />• <strong>Counter:</strong> Cleanly blocking a Sword (margin 2+) reflects <strong>2–4 riposte DMG</strong> back to the attacker!
+                    <br />• <strong>Vital (Heal):</strong> Only heals on a <strong>Clean Block (margin 2+)</strong>, strictly partial (max +5 HP, <strong>never a full heal</strong>). Taking <strong>&gt;5 DMG</strong> or getting pierced cancels healing (0 HP)!
                   </p>
                 </div>
 
@@ -128,9 +130,9 @@ export const GuidebookModal: React.FC<GuidebookModalProps> = ({ open, onClose })
                     4. Direct HP Duels &amp; Post-KO Shop
                   </h3>
                   <p>
-                    Winning clash damage hits <strong>HP directly</strong> (never below 0), and
-                    Healing caps at Max HP. Clashes repeat until a player hits 0 HP, then the Shop
-                    re-opens with fresh Credits, a new Arena Modifier, and Random 3 Active Skills!
+                    Sword vs Sword parries on Diff 0–1 (0 DMG) and hits on Diff 2+. Winning clash
+                    damage hits <strong>HP directly</strong> (never below 0). Clashes repeat until a
+                    player hits 0 HP, then the Shop re-opens with fresh Credits and Random 3 Skills!
                   </p>
                 </div>
               </div>
@@ -207,11 +209,22 @@ export const GuidebookModal: React.FC<GuidebookModalProps> = ({ open, onClose })
                         </span>
                         <span className="font-display font-bold text-slate-900">{atk.name}</span>
                       </div>
-                      <div className="text-xs font-mono text-slate-600 tabular-nums">
-                        {atk.cost} CR · {atk.role}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          title={ATTACK_CLASS_META[atk.attackClass].shortRule}
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold uppercase tracking-wide ${ATTACK_CLASS_META[atk.attackClass].badgeClass}`}
+                        >
+                          {ATTACK_CLASS_META[atk.attackClass].label}
+                        </span>
+                        <span className="text-xs font-mono text-slate-600 tabular-nums">
+                          {atk.cost} CR
+                        </span>
                       </div>
                     </div>
                     <p className="text-xs text-slate-600">{atk.description}</p>
+                    <p className="text-[11px] font-mono text-slate-500">
+                      {ATTACK_CLASS_META[atk.attackClass].shortRule}
+                    </p>
                     <div className="pt-2 border-t border-slate-200 space-y-1 text-xs font-mono tabular-nums">
                       {atk.levels.map((lv) => (
                         <div key={lv.level} className="flex items-center justify-between gap-2">

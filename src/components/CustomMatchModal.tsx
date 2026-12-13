@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, SlidersHorizontal, X } from 'lucide-react';
 import { ALL_SHOP_CODES, ATTACK_CATALOG, ATTACK_PRESETS } from '../game/catalog';
 import { sanitizeMatchConfig } from '../game/engine';
@@ -8,6 +8,7 @@ interface CustomMatchModalProps {
   open: boolean;
   initialConfig: MatchConfig;
   initialDifficulty: AiDifficulty;
+  defaultP1Name?: string;
   onClose: () => void;
   onLaunchMatch: (options: {
     mode: 'ai' | 'local' | 'demo';
@@ -23,12 +24,13 @@ export const CustomMatchModal: React.FC<CustomMatchModalProps> = ({
   open,
   initialConfig,
   initialDifficulty,
+  defaultP1Name,
   onClose,
   onLaunchMatch,
   onApplyForOnline,
 }) => {
   const [mode, setMode] = useState<'ai' | 'local' | 'demo'>('ai');
-  const [p1Name, setP1Name] = useState('Player 1');
+  const [p1Name, setP1Name] = useState(defaultP1Name?.trim() || 'Player 1');
   const [p2Name, setP2Name] = useState('Player 2');
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>(initialDifficulty);
   const [maxHealth, setMaxHealth] = useState(initialConfig.maxHealth);
@@ -37,6 +39,13 @@ export const CustomMatchModal: React.FC<CustomMatchModalProps> = ({
   const [targetWins, setTargetWins] = useState(initialConfig.targetWins);
   const [enabledCodes, setEnabledCodes] = useState<string[]>(initialConfig.enabledCodes);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    const clean = defaultP1Name?.trim();
+    if (clean && (!p1Name.trim() || p1Name === 'Player 1')) {
+      setP1Name(clean);
+    }
+  }, [defaultP1Name, open, p1Name]);
 
   if (!open) return null;
 

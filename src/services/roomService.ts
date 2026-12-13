@@ -61,6 +61,7 @@ export interface OnlineRoomPlayerPayload {
   streak: number;
   attacks: OwnedAttack[];
   activeSkills: string[];
+  finalKoId?: string | null;
 }
 
 export interface OnlineRoomData {
@@ -191,7 +192,7 @@ function fromCoinTossPayload(ct?: OnlineCoinTossPayload): CoinTossState {
   };
 }
 
-function toPlayerPayload(p: PlayerState): OnlineRoomPlayerPayload {
+function toPlayerPayload(p: PlayerState, finalKoId?: string | null): OnlineRoomPlayerPayload {
   const safeActive = (p.activeSkills && p.activeSkills.length > 0 ? p.activeSkills : ['0.0']).slice(0, 3);
   return {
     hp: Math.max(0, Math.min(250, Math.round(p.hp))),
@@ -203,6 +204,7 @@ function toPlayerPayload(p: PlayerState): OnlineRoomPlayerPayload {
     streak: Math.max(0, Math.min(99, Math.round(p.streak))),
     attacks: p.attacks.slice(0, 25).map((a) => ({ code: a.code, level: Math.min(2, a.level) as AttackLevel })),
     activeSkills: safeActive,
+    finalKoId: typeof finalKoId === 'string' && finalKoId.length <= 40 ? finalKoId : null,
   };
 }
 
@@ -288,6 +290,8 @@ function toLastClashPayload(clash: ClashOutcome | null): Record<string, unknown>
     shieldDefenderSeat: clash.shieldDefenderSeat ?? 'none',
     damageDealt: Math.max(0, Math.min(500, Math.round(clash.damageDealt))),
     shieldBlocked: Math.max(0, Math.min(500, Math.round(clash.damageBlocked ?? 0))),
+    counterDamageDealt: Math.max(0, Math.min(500, Math.round(clash.counterDamageDealt ?? 0))),
+    finalKoId: typeof clash.finalKoId === 'string' && clash.finalKoId.length <= 40 ? clash.finalKoId : null,
     summary: clash.summary.slice(0, 300),
   };
 }
@@ -423,6 +427,8 @@ export function roomToGameState(room: OnlineRoomData, previous?: GameState | nul
           : null,
       damageDealt: Number(lc.damageDealt ?? 0),
       damageBlocked: Number(lc.shieldBlocked ?? 0),
+      counterDamageDealt: Number(lc.counterDamageDealt ?? 0),
+      finalKoId: typeof lc.finalKoId === 'string' ? lc.finalKoId : null,
       streakBonusApplied: 0,
       modifierBonusApplied: 0,
       summary: String(lc.summary ?? ''),
@@ -540,6 +546,10 @@ export function roomToGameState(room: OnlineRoomData, previous?: GameState | nul
     matchWinner: room.winnerSeat === 'none' ? null : room.winnerSeat,
     stats: nextStats,
     seatStats: nextSeatStats,
+    activeFinalKos: {
+      p1: room.p1State?.finalKoId ?? previous?.activeFinalKos?.p1 ?? null,
+      p2: room.p2State?.finalKoId ?? previous?.activeFinalKos?.p2 ?? null,
+    },
     log: previous?.log ?? [],
   };
 }
@@ -549,10 +559,11 @@ export function buildNewRoomPayload(
   hostUid: string,
   displayName: string,
   rawConfig: Partial<MatchConfig>,
+  hostFinalKoId: string | null = null,
 ): OnlineRoomData {
   const config = sanitizeMatchConfig(rawConfig);
   const hostName = displayName.trim().slice(0, 40) || 'Player 1';
-  const initial = createInitialMatch(config, 'online', hostName, '');
+  const initial = createInitialMatch(config, 'online', hostName, '', 'tactician', null, null, hostFinalKoId);
 
   return {
     code,
@@ -569,8 +580,8 @@ export function buildNewRoomPayload(
     roundNumber: initial.roundNumber,
     turnNumber: initial.turnNumber,
     config: initial.config,
-    p1State: toPlayerPayload(initial.players.p1),
-    p2State: toPlayerPayload(initial.players.p2),
+    p1State: toPlayerPayload(initial.players.p1, hostFinalKoId),
+    p2State: toPlayerPayload(initial.players.p2, null),
     shopCompleted: { p1: false, p2: false },
     shopSpins: [],
     shopOffers: [],
@@ -616,6 +627,7 @@ function resolveRoomParticipant(displayName?: string): { uid: string; displayNam
 export async function createOnlineRoom(
   rawConfig: Partial<MatchConfig>,
   displayName: string,
+  hostFinalKoId: string | null = null,
 ): Promise<{ code: string; seat: SeatId }> {
   const user = auth.currentUser;
   if (user) {
@@ -630,7 +642,7 @@ export async function createOnlineRoom(
     code = generateRoomCode();
   }
 
-  const payload = buildNewRoomPayload(code, actor.uid, actor.displayName, rawConfig);
+  const payload = buildNewRoomPayload(code, actor.uid, actor.displayName, rawConfig, hostFinalKoId);
   const path = `rooms/${code}`;
   const roomRef = doc(db, 'rooms', code);
   try {
@@ -726,6 +738,7 @@ export async function commitOnlineLockReady(
   code: string,
   seat: SeatId,
   chosenCode: string,
+  seatFinalKoId: string | null = null,
 ): Promise<void> {
   const path = `rooms/${code}`;
   const roomRef = doc(db, 'rooms', code);
@@ -759,12 +772,18 @@ export async function commitOnlineLockReady(
         ...(room.readyForClash ?? { p1: false, p2: false }),
         [seat]: true,
       };
+      const seatStateKey = seat === 'p1' ? 'p1State' : 'p2State';
+      const syncedSeatState =
+        seatFinalKoId && player.finalKoId !== seatFinalKoId
+          ? { ...player, finalKoId: seatFinalKoId }
+          : player;
 
       const actorName = seat === 'p1' ? room.hostName : room.guestName || 'Player 2';
       const otherName = seat === 'p1' ? room.guestName || 'Player 2' : room.hostName;
 
       if (nextReady.p1 && nextReady.p2) {
         tx.update(roomRef, {
+          [seatStateKey]: syncedSeatState,
           selectedAttacks: nextSelected,
           selectedHands: nextHands,
           readyForClash: nextReady,
@@ -778,6 +797,7 @@ export async function commitOnlineLockReady(
         });
       } else {
         tx.update(roomRef, {
+          [seatStateKey]: syncedSeatState,
           selectedAttacks: nextSelected,
           selectedHands: nextHands,
           readyForClash: nextReady,
@@ -804,8 +824,8 @@ export async function pushRoomGameState(code: string, nextState: GameState): Pro
     roundModifier: nextState.roundModifier,
     roundNumber: Math.max(1, Math.min(99, nextState.roundNumber)),
     turnNumber: Math.max(1, Math.min(999, nextState.turnNumber)),
-    p1State: toPlayerPayload(nextState.players.p1),
-    p2State: toPlayerPayload(nextState.players.p2),
+    p1State: toPlayerPayload(nextState.players.p1, nextState.activeFinalKos?.p1 ?? null),
+    p2State: toPlayerPayload(nextState.players.p2, nextState.activeFinalKos?.p2 ?? null),
     shopCompleted: nextState.shopCompleted,
     shopSpins: nextState.shopSpins.slice(0, 6),
     shopOffers: nextState.shopOffers.slice(0, 3),

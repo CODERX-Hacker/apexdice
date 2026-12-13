@@ -10,6 +10,7 @@ import {
 import { getCharmSpec, getRoleSpec, sanitizeRole } from './profileStats';
 import {
   AiDifficulty,
+  AttackClass,
   AttackLevel,
   ClashOutcome,
   CoinSide,
@@ -171,23 +172,12 @@ export function createInitialMatch(
   aiDifficulty: AiDifficulty = 'tactician',
   p1CharmId: string | null = null,
   p1RoleId: string | null = null,
+  p1FinalKoId: string | null = null,
 ): GameState {
   const config = sanitizeMatchConfig(rawConfig);
   const p1Charm = getCharmSpec(p1CharmId);
   const p1Role = p1RoleId ? getRoleSpec(p1RoleId) : null;
   const p1 = createFreshPlayer('p1', p1Name, config, 0);
-  if (p1Charm && p1Charm.bonusStartingCredits > 0) {
-    p1.credits = Math.min(200, p1.credits + p1Charm.bonusStartingCredits);
-  }
-  if (p1Role) {
-    if (p1Role.bonusStartingCredits > 0) {
-      p1.credits = Math.min(200, p1.credits + p1Role.bonusStartingCredits);
-    }
-    if (p1Role.bonusMaxHp > 0) {
-      p1.maxHp = Math.min(250, p1.maxHp + p1Role.bonusMaxHp);
-      p1.hp = p1.maxHp;
-    }
-  }
   const p2 = createFreshPlayer('p2', p2Name, config, 0);
 
   const bonusSummary: string[] = [];
@@ -225,6 +215,7 @@ export function createInitialMatch(
     clashRolls: { p1: null, p2: null },
     activeCharms: { p1: p1Charm ? p1Charm.id : null, p2: null },
     activeRoles: { p1: p1Role ? sanitizeRole(p1Role.id) : null, p2: null },
+    activeFinalKos: { p1: p1FinalKoId, p2: null },
     lastClash: null,
     lastActionSummary: `Match Coin Toss — ${p1.name} calls Heads or Tails and clicks Toss Coin!`,
     roundWinner: null,
@@ -1025,6 +1016,61 @@ export function getSkillRollInfo(state: GameState, seat: SeatId): SkillRollInfo 
  * - Difference 2 or more (e.g., 2 vs 4) -> Higher attacker deals damage (+ streak & round modifier)
  *   directly to the defender's HP (never below 0)!
  */
+export const MAX_HEAL_PER_CLASH = 5;
+export const CLEAN_BLOCK_HEAL_MARGIN = 2;
+export const HEAVY_DAMAGE_NO_HEAL_THRESHOLD = 5;
+
+export type BlockHealReason =
+  | 'healed'
+  | 'heavy_damage'
+  | 'penetrated'
+  | 'tight_block'
+  | 'no_attack'
+  | 'at_cap';
+
+/**
+ * Conditional Heal rule for Potion + Shield (`handKind === 'heal'`) skills:
+ * 1. Taking > 5 damage (or any shield penetration) completely cancels healing (0 HP).
+ * 2. Requires actually blocking an incoming Sword attack (`shieldOutcome === 'blocked'`).
+ * 3. Not every block heals: requires a Clean Block (`defShield - atkPower >= 2`).
+ * 4. Never a full heal: strictly capped below Max HP (leaves >= 1 HP below maxHp),
+ *    capped at <= 60% of missing HP, and capped at MAX_HEAL_PER_CLASH (5 HP).
+ */
+export function computeConditionalBlockHeal(params: {
+  rawHeal: number;
+  currentHp: number;
+  maxHp: number;
+  shieldOutcome: 'none' | 'blocked' | 'penetrated';
+  atkPower: number;
+  defShield: number;
+  damageTaken: number;
+}): { healed: number; reason: BlockHealReason } {
+  const { rawHeal, currentHp, maxHp, shieldOutcome, atkPower, defShield, damageTaken } = params;
+
+  if (damageTaken > HEAVY_DAMAGE_NO_HEAL_THRESHOLD) {
+    return { healed: 0, reason: 'heavy_damage' };
+  }
+  if (shieldOutcome === 'penetrated' || damageTaken > 0) {
+    return { healed: 0, reason: 'penetrated' };
+  }
+  if (shieldOutcome !== 'blocked') {
+    return { healed: 0, reason: 'no_attack' };
+  }
+  if (defShield - atkPower < CLEAN_BLOCK_HEAL_MARGIN) {
+    return { healed: 0, reason: 'tight_block' };
+  }
+
+  const missingHp = Math.max(0, maxHp - currentHp);
+  const maxBelowFull = Math.max(0, missingHp - 1);
+  if (rawHeal <= 0 || maxBelowFull <= 0) {
+    return { healed: 0, reason: 'at_cap' };
+  }
+
+  const partialMissingCap = Math.max(1, Math.floor(missingHp * 0.6));
+  const healed = Math.min(rawHeal, MAX_HEAL_PER_CLASH, maxBelowFull, partialMissingCap);
+  return { healed, reason: healed > 0 ? 'healed' : 'at_cap' };
+}
+
 export function finalizeClashFromRolls(
   state: GameState,
   p1Roll: DiceRollOutcome,
@@ -1052,6 +1098,8 @@ export function finalizeClashFromRolls(
   let shieldDefenderSeat: SeatId | null = null;
   let damageDealt = 0;
   let damageBlocked = 0;
+  let counterDamageDealt = 0;
+  let classTriggered: AttackClass | null = null;
   let streakBonusApplied = 0;
   let modifierBonusApplied = 0;
 
@@ -1065,25 +1113,10 @@ export function finalizeClashFromRolls(
   let p1HpLost = 0;
   let p2HpLost = 0;
 
-  // Heal potion activates immediately when a player selects a 'heal' skill (Potion + Shield)
   const p1Charm = getCharmSpec(state.activeCharms?.p1);
   const p2Charm = getCharmSpec(state.activeCharms?.p2);
   const p1Role = state.activeRoles?.p1 ? getRoleSpec(state.activeRoles.p1) : null;
   const p2Role = state.activeRoles?.p2 ? getRoleSpec(state.activeRoles.p2) : null;
-  if (p1Spec.handKind === 'heal') {
-    const rawHeal =
-      (p1LvSpec.healFlat ?? 0) + (p1Charm?.healPowerBonus ?? 0) + (p1Role?.healPowerBonus ?? 0);
-    const before = p1Hp;
-    p1Hp = Math.min(p1.maxHp, p1Hp + rawHeal);
-    p1Healed += p1Hp - before;
-  }
-  if (p2Spec.handKind === 'heal') {
-    const rawHeal =
-      (p2LvSpec.healFlat ?? 0) + (p2Charm?.healPowerBonus ?? 0) + (p2Role?.healPowerBonus ?? 0);
-    const before = p2Hp;
-    p2Hp = Math.min(p2.maxHp, p2Hp + rawHeal);
-    p2Healed += p2Hp - before;
-  }
 
   const goldenBonus = state.roundModifier === 'golden_clash' ? 1 : 0;
   const p1Credits = Math.min(200, p1.credits + p1Roll.creditsGained + goldenBonus);
@@ -1104,8 +1137,10 @@ export function finalizeClashFromRolls(
       p2Streak = 0;
       streakBonusApplied = p1Streak >= 3 ? 2 : p1Streak === 2 ? 1 : 0;
       modifierBonusApplied = state.roundModifier === 'power_surge' ? 2 : 0;
+      const critBonus = p1Spec.attackClass === 'Crit' && p1Roll.baseDice.includes(6) ? 3 : 0;
+      if (critBonus > 0) classTriggered = 'Crit';
 
-      damageDealt = Math.max(0, p1Roll.rawDamage + streakBonusApplied + modifierBonusApplied);
+      damageDealt = Math.max(0, p1Roll.rawDamage + streakBonusApplied + modifierBonusApplied + critBonus);
       p2Hp = Math.max(0, p2Hp - damageDealt);
       p2HpLost = damageDealt;
 
@@ -1116,6 +1151,7 @@ export function finalizeClashFromRolls(
       p1Healed += p1Hp - beforeHeal;
 
       const extras: string[] = [];
+      if (critBonus > 0) extras.push(`+${critBonus} Crit`);
       if (streakBonusApplied > 0) extras.push(`+${streakBonusApplied} Streak`);
       if (modifierBonusApplied > 0) extras.push(`+${modifierBonusApplied} Surge`);
       if (p1Healed > 0) extras.push(`+${p1Healed} HP healed`);
@@ -1126,8 +1162,10 @@ export function finalizeClashFromRolls(
       p1Streak = 0;
       streakBonusApplied = p2Streak >= 3 ? 2 : p2Streak === 2 ? 1 : 0;
       modifierBonusApplied = state.roundModifier === 'power_surge' ? 2 : 0;
+      const critBonus = p2Spec.attackClass === 'Crit' && p2Roll.baseDice.includes(6) ? 3 : 0;
+      if (critBonus > 0) classTriggered = 'Crit';
 
-      damageDealt = Math.max(0, p2Roll.rawDamage + streakBonusApplied + modifierBonusApplied);
+      damageDealt = Math.max(0, p2Roll.rawDamage + streakBonusApplied + modifierBonusApplied + critBonus);
       p1Hp = Math.max(0, p1Hp - damageDealt);
       p1HpLost = damageDealt;
 
@@ -1138,6 +1176,7 @@ export function finalizeClashFromRolls(
       p2Healed += p2Hp - beforeHeal;
 
       const extras: string[] = [];
+      if (critBonus > 0) extras.push(`+${critBonus} Crit`);
       if (streakBonusApplied > 0) extras.push(`+${streakBonusApplied} Streak`);
       if (modifierBonusApplied > 0) extras.push(`+${modifierBonusApplied} Surge`);
       if (p2Healed > 0) extras.push(`+${p2Healed} HP healed`);
@@ -1151,7 +1190,12 @@ export function finalizeClashFromRolls(
     const defPlayer = defSeat === 'p1' ? p1 : p2;
     const atkRoll = atkSeat === 'p1' ? p1Roll : p2Roll;
     const defRoll = defSeat === 'p1' ? p1Roll : p2Roll;
+    const atkSpec = atkSeat === 'p1' ? p1Spec : p2Spec;
     const atkLvSpec = atkSeat === 'p1' ? p1LvSpec : p2LvSpec;
+    const defSpec = defSeat === 'p1' ? p1Spec : p2Spec;
+    const defLvSpec = defSeat === 'p1' ? p1LvSpec : p2LvSpec;
+    const defCharm = defSeat === 'p1' ? p1Charm : p2Charm;
+    const defRole = defSeat === 'p1' ? p1Role : p2Role;
 
     const atkPower = atkRoll.rawDamage;
     const defShield = defRoll.rawDamage;
@@ -1163,6 +1207,63 @@ export function finalizeClashFromRolls(
       winnerSeat = defSeat;
       damageDealt = 0;
       damageBlocked = atkPower;
+      const blockMargin = defShield - atkPower;
+
+      // Overwhelm class: bleeds 2 chip damage through a tight block (margin <= 1)
+      let overwhelmChip = 0;
+      if (atkSpec.attackClass === 'Overwhelm' && blockMargin <= 1) {
+        overwhelmChip = 2;
+        damageDealt = overwhelmChip;
+        classTriggered = 'Overwhelm';
+        if (defSeat === 'p1') {
+          p1Hp = Math.max(0, p1Hp - overwhelmChip);
+          p1HpLost += overwhelmChip;
+        } else {
+          p2Hp = Math.max(0, p2Hp - overwhelmChip);
+          p2HpLost += overwhelmChip;
+        }
+      }
+
+      // Counter class: Clean Block (margin >= 2) reflects 2–4 Counter riposte DMG back to attacker
+      if (defSpec.attackClass === 'Counter' && blockMargin >= CLEAN_BLOCK_HEAL_MARGIN) {
+        counterDamageDealt = Math.min(4, Math.floor(blockMargin / 2) + 1);
+        classTriggered = 'Counter';
+        if (atkSeat === 'p1') {
+          p1Hp = Math.max(0, p1Hp - counterDamageDealt);
+          p1HpLost += counterDamageDealt;
+        } else {
+          p2Hp = Math.max(0, p2Hp - counterDamageDealt);
+          p2HpLost += counterDamageDealt;
+        }
+      }
+
+      // Vital (Heal) class: Conditional Clean Block partial heal (never full heal, 0 if damaged)
+      let blockHealReason: BlockHealReason | null = null;
+      if (defSpec.handKind === 'heal') {
+        const rawHeal =
+          (defLvSpec.healFlat ?? 0) + (defCharm?.healPowerBonus ?? 0) + (defRole?.healPowerBonus ?? 0);
+        const curDefHp = defSeat === 'p1' ? p1Hp : p2Hp;
+        const result = computeConditionalBlockHeal({
+          rawHeal,
+          currentHp: curDefHp,
+          maxHp: defPlayer.maxHp,
+          shieldOutcome: 'blocked',
+          atkPower,
+          defShield,
+          damageTaken: overwhelmChip,
+        });
+        blockHealReason = result.reason;
+        if (result.healed > 0) {
+          classTriggered = 'Vital';
+          if (defSeat === 'p1') {
+            p1Hp += result.healed;
+            p1Healed += result.healed;
+          } else {
+            p2Hp += result.healed;
+            p2Healed += result.healed;
+          }
+        }
+      }
 
       if (defSeat === 'p1') {
         p1Streak = p1.streak + 1;
@@ -1182,13 +1283,20 @@ export function finalizeClashFromRolls(
         }
       }
 
-      const healNote =
-        (defSeat === 'p1' ? p1Healed : p2Healed) > 0
-          ? ` (+${defSeat === 'p1' ? p1Healed : p2Healed} HP healed)`
-          : '';
-      summary = `${defPlayer.name}'s Shield blocked ${atkPlayer.name}'s Sword (${atkPower} ≤ ${defShield}) → 0 DMG!${healNote}`;
+      const totalDefHealed = defSeat === 'p1' ? p1Healed : p2Healed;
+      const notes: string[] = [];
+      if (overwhelmChip > 0) notes.push(`Overwhelm bleeds ${overwhelmChip} chip DMG`);
+      if (counterDamageDealt > 0) notes.push(`Counter ripostes ${counterDamageDealt} DMG to ${atkPlayer.name}`);
+      if (totalDefHealed > 0) {
+        notes.push(`Clean block · +${totalDefHealed} HP healed`);
+      } else if (blockHealReason === 'tight_block') {
+        notes.push('Tight block — need margin 2+ to heal');
+      } else if (blockHealReason === 'at_cap') {
+        notes.push('No full heal at near-max HP');
+      }
+      summary = `${defPlayer.name}'s Shield blocked ${atkPlayer.name}'s Sword (${atkPower} ≤ ${defShield}) → ${overwhelmChip} DMG!${notes.length ? ` (${notes.join(' · ')})` : ''}`;
     } else {
-      // Attack > Shield -> Shield Penetrated! Sword breaks through and hits defender
+      // Attack > Shield -> Shield Penetrated! Sword breaks through and hits defender (0 HP healed!)
       shieldOutcome = 'penetrated';
       winnerSeat = atkSeat;
       damageBlocked = defShield;
@@ -1203,8 +1311,15 @@ export function finalizeClashFromRolls(
         streakBonusApplied = p2Streak >= 3 ? 2 : p2Streak === 2 ? 1 : 0;
       }
       modifierBonusApplied = state.roundModifier === 'power_surge' ? 2 : 0;
+      const overwhelmBonus = atkSpec.attackClass === 'Overwhelm' ? 2 : 0;
+      const critBonus = atkSpec.attackClass === 'Crit' && atkRoll.baseDice.includes(6) ? 3 : 0;
+      if (overwhelmBonus > 0) classTriggered = 'Overwhelm';
+      else if (critBonus > 0) classTriggered = 'Crit';
 
-      damageDealt = Math.max(1, atkPower - defShield + streakBonusApplied + modifierBonusApplied);
+      damageDealt = Math.max(
+        1,
+        atkPower - defShield + streakBonusApplied + modifierBonusApplied + overwhelmBonus + critBonus,
+      );
       if (defSeat === 'p1') {
         p1Hp = Math.max(0, p1Hp - damageDealt);
         p1HpLost = damageDealt;
@@ -1228,26 +1343,29 @@ export function finalizeClashFromRolls(
       }
 
       const extras: string[] = [`${defShield} blocked`];
+      if (overwhelmBonus > 0) extras.push(`+${overwhelmBonus} Overwhelm`);
+      if (critBonus > 0) extras.push(`+${critBonus} Crit`);
       if (streakBonusApplied > 0) extras.push(`+${streakBonusApplied} Streak`);
       if (modifierBonusApplied > 0) extras.push(`+${modifierBonusApplied} Surge`);
-      const defHealNote =
-        (defSeat === 'p1' ? p1Healed : p2Healed) > 0
-          ? `, ${defPlayer.name} +${defSeat === 'p1' ? p1Healed : p2Healed} HP`
-          : '';
-      summary = `${atkPlayer.name} pierced ${defPlayer.name}'s Shield (${atkPower} vs ${defShield}) → ${damageDealt} DMG (${extras.join(', ')}${defHealNote})!`;
+      if (defSpec.handKind === 'heal') {
+        extras.push(
+          damageDealt > HEAVY_DAMAGE_NO_HEAL_THRESHOLD
+            ? 'Heavy hit (>5 DMG) — Heal impossible'
+            : 'Shield pierced — Heal disrupted',
+        );
+      }
+      summary = `${atkPlayer.name} pierced ${defPlayer.name}'s Shield (${atkPower} vs ${defShield}) → ${damageDealt} DMG (${extras.join(', ')})!`;
     }
   } else {
-    // Both players used Shield Block or Heal Potion + Shield (no swords thrown)
+    // Both players used Shield Block or Heal Potion + Shield (no swords thrown -> no block -> 0 HP healed)
     winnerSeat = 'tie';
     isSwordTie = false;
     shieldOutcome = 'none';
     shieldDefenderSeat = null;
     damageDealt = 0;
     damageBlocked = 0;
-    const healNotes: string[] = [];
-    if (p1Healed > 0) healNotes.push(`${p1.name} +${p1Healed} HP`);
-    if (p2Healed > 0) healNotes.push(`${p2.name} +${p2Healed} HP`);
-    summary = `Defensive Standoff (${p1.name} ${p1Spec.name} vs ${p2.name} ${p2Spec.name}) → No swords thrown${healNotes.length ? ` (${healNotes.join(', ')})` : ''}!`;
+    const anyHeal = p1Spec.handKind === 'heal' || p2Spec.handKind === 'heal';
+    summary = `Defensive Standoff (${p1.name} ${p1Spec.name} vs ${p2.name} ${p2Spec.name}) → No swords thrown${anyHeal ? ' (No attack blocked — 0 HP healed)' : ''}!`;
   }
 
   const makeSnapshot = (
@@ -1367,6 +1485,8 @@ export function finalizeClashFromRolls(
     shieldDefenderSeat,
     damageDealt,
     damageBlocked,
+    counterDamageDealt,
+    classTriggered,
     streakBonusApplied,
     modifierBonusApplied,
     summary,
@@ -1609,29 +1729,23 @@ export function continueToNextClash(state: GameState): GameState {
 export function startNextRound(state: GameState, rng: Rng = Math.random): GameState {
   if (state.phase !== 'round_over') return state;
   const nextRound = state.roundNumber + 1;
-  const loserSeat: SeatId | null =
-    state.roundWinner === 'p1' ? 'p2' : state.roundWinner === 'p2' ? 'p1' : null;
 
   const specialMods = ROUND_MODIFIERS.filter((m) => m.id !== 'standard' && m.id !== state.roundModifier);
   const chosenMod: RoundModifierId =
     specialMods[Math.floor(rng() * specialMods.length)]?.id ?? 'power_surge';
   const modSpec = getRoundModifier(chosenMod);
-  const baseRoundMaxHp = state.config.maxHealth + (chosenMod === 'fortified' ? 5 : 0);
-  const p1RoleSpec = state.activeRoles?.p1 ? getRoleSpec(state.activeRoles.p1) : null;
-  const p2RoleSpec = state.activeRoles?.p2 ? getRoleSpec(state.activeRoles.p2) : null;
-  const p1RoundMaxHp = Math.min(250, baseRoundMaxHp + (p1RoleSpec?.bonusMaxHp ?? 0));
-  const p2RoundMaxHp = Math.min(250, baseRoundMaxHp + (p2RoleSpec?.bonusMaxHp ?? 0));
+  const roundMaxHp = Math.min(250, state.config.maxHealth + (chosenMod === 'fortified' ? 5 : 0));
 
-  const p1Bonus = state.config.creditsPerTurn + (loserSeat === 'p1' ? 1 : 0);
-  const p2Bonus = state.config.creditsPerTurn + (loserSeat === 'p2' ? 1 : 0);
+  const p1Bonus = state.config.creditsPerTurn;
+  const p2Bonus = state.config.creditsPerTurn;
 
   const p1Active = drawRandomActiveSkills(state.players.p1.attacks, rng);
   const p2Active = drawRandomActiveSkills(state.players.p2.attacks, rng);
 
   const p1: PlayerState = {
     ...state.players.p1,
-    hp: p1RoundMaxHp,
-    maxHp: p1RoundMaxHp,
+    hp: roundMaxHp,
+    maxHp: roundMaxHp,
     poison: 0,
     streak: 0,
     credits: Math.min(200, state.players.p1.credits + p1Bonus),
@@ -1639,8 +1753,8 @@ export function startNextRound(state: GameState, rng: Rng = Math.random): GameSt
   };
   const p2: PlayerState = {
     ...state.players.p2,
-    hp: p2RoundMaxHp,
-    maxHp: p2RoundMaxHp,
+    hp: roundMaxHp,
+    maxHp: roundMaxHp,
     poison: 0,
     streak: 0,
     credits: Math.min(200, state.players.p2.credits + p2Bonus),

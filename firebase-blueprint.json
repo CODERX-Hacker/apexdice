@@ -254,6 +254,15 @@
           "maxLength": 40,
           "description": "Currently equipped profile charm ID or null."
         },
+        "unlockedFinalKos": {
+          "type": "array",
+          "description": "List of unlocked Final KO finisher animation IDs (max 12)."
+        },
+        "equippedFinalKoId": {
+          "type": ["string", "null"],
+          "maxLength": 40,
+          "description": "Currently equipped Final KO finisher ID or null."
+        },
         "isBanned": {
           "type": "boolean",
           "description": "Optional moderation flag controlled strictly by Arena Admin."
@@ -451,6 +460,43 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "secret", "updatedAt"]
+    },
+    "VoiceSignal": {
+      "title": "Proximity Voice WebRTC Signal",
+      "description": "Ephemeral WebRTC SDP offer/answer and ICE candidate signaling messages scoped to an active multiplayer room.",
+      "type": "object",
+      "properties": {
+        "signalId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "senderSeat": {
+          "type": "string",
+          "enum": ["p1", "p2"]
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["offer", "answer", "ice"]
+        },
+        "payload": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["signalId", "roomCode", "senderSeat", "kind", "payload", "createdAt"]
     }
   },
   "firestore": {
@@ -459,6 +505,12 @@
         "$ref": "#/entities/Room"
       },
       "description": "Real-time multiplayer match rooms indexed by 6-character uppercase room codes."
+    },
+    "/rooms/{roomId}/voiceSignals/{signalId}": {
+      "schema": {
+        "$ref": "#/entities/VoiceSignal"
+      },
+      "description": "Ephemeral WebRTC SDP and ICE signaling documents for in-match proximity voice chat."
     },
     "/profiles/{uid}": {
       "schema": {

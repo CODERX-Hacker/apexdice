@@ -1,15 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Dices, ShieldAlert, Sparkles } from 'lucide-react';
+import { FinisherViewerRole } from '../game/cinematicFinishers';
 import { getDieMaxForSlot, getSkillRollInfo } from '../game/engine';
+import { FINAL_KO_DURATION_MS, renderFinalKoScene, resolveFinalKoDirection } from '../game/finalKoRenderer';
+import { FinalKoId } from '../game/profileStats';
+import { computeStickmanDistanceNormalized } from '../game/proximityAudio';
 import { ClashOutcome, DiceRollOutcome, GameState, HandClashSnapshot, HandItemKind, SeatId } from '../game/types';
 import { soundFx } from '../utils/sound';
 
 interface StickFigureClashCanvasProps {
   gameState: GameState;
   myOnlineSeat: SeatId | null;
+  p1DisplayName?: string;
   clashOutcome: ClashOutcome | null;
   isKoBlow?: boolean;
+  finalKoId?: FinalKoId | null;
+  immediateFinalKo?: boolean;
   soundEnabled: boolean;
+  p1Speaking?: boolean;
+  p2Speaking?: boolean;
+  onStickmanDistanceChange?: (distanceNorm: number, relativeHorizontal: number) => void;
+  onFinalKoActiveChange?: (active: boolean) => void;
   onRollDice: (seat: SeatId) => void;
   onComplete: () => void;
 }
@@ -883,6 +894,7 @@ function drawStickFigure(
     isHealing: boolean;
     isActiveTurnHighlight: boolean;
     isKilled: boolean;
+    isSpeaking?: boolean;
     killVariant?: number;
     normalHitVariant?: number;
     prepVariant?: number;
@@ -910,6 +922,7 @@ function drawStickFigure(
     isHealing,
     isActiveTurnHighlight,
     isKilled,
+    isSpeaking = false,
     killVariant = 0,
     normalHitVariant = 0,
     prepVariant = 0,
@@ -1127,6 +1140,21 @@ function drawStickFigure(
     ctx.lineWidth = 3;
     ctx.stroke();
   } else {
+    if (isSpeaking) {
+      // Subtle animated concentric soundwave rings pulsing around the speaking stickman's head
+      ctx.save();
+      for (let r = 0; r < 2; r++) {
+        const wavePhase = ((globalTime * 0.0022 + r * 0.5) % 1);
+        const radius = 24 + wavePhase * 22;
+        const alpha = (1 - wavePhase) * 0.65;
+        ctx.strokeStyle = `rgba(16, 185, 129, ${alpha})`;
+        ctx.lineWidth = 2.6 - wavePhase * 1.1;
+        ctx.beginPath();
+        ctx.arc(hdX, headY, radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     ctx.beginPath();
     ctx.arc(hdX, headY, 20.5, 0, Math.PI * 2);
     ctx.fill();
@@ -1441,9 +1469,16 @@ function drawMultiDiceTray(
 export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
   gameState,
   myOnlineSeat,
+  p1DisplayName,
   clashOutcome,
   isKoBlow = false,
+  finalKoId = null,
+  immediateFinalKo = false,
   soundEnabled,
+  p1Speaking = false,
+  p2Speaking = false,
+  onStickmanDistanceChange,
+  onFinalKoActiveChange,
   onRollDice,
   onComplete,
 }) => {
@@ -1453,10 +1488,24 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
   onCompleteRef.current = onComplete;
   const onRollDiceRef = useRef(onRollDice);
   onRollDiceRef.current = onRollDice;
+  const onDistanceRef = useRef(onStickmanDistanceChange);
+  onDistanceRef.current = onStickmanDistanceChange;
+  const onFinalKoActiveRef = useRef(onFinalKoActiveChange);
+  onFinalKoActiveRef.current = onFinalKoActiveChange;
 
   const [fadeOpacity, setFadeOpacity] = useState(0);
   const [spinningSeat, setSpinningSeat] = useState<SeatId | null>(null);
   const [countdownText, setCountdownText] = useState<string>('');
+  const [isFinalKoActive, setIsFinalKoActive] = useState(Boolean(immediateFinalKo && finalKoId));
+
+  useEffect(() => {
+    if (immediateFinalKo && finalKoId) {
+      onFinalKoActiveRef.current?.(true);
+    }
+    return () => {
+      onFinalKoActiveRef.current?.(false);
+    };
+  }, [finalKoId, immediateFinalKo]);
 
   const p1Info = getSkillRollInfo(gameState, 'p1');
   const p2Info = getSkillRollInfo(gameState, 'p2');
@@ -1464,26 +1513,47 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
   const p2Roll = gameState.clashRolls.p2 ?? clashOutcome?.p2Roll ?? null;
   const bothRolled = Boolean(p1Roll && p2Roll && clashOutcome);
 
+  const rawP1Name = gameState.players.p1.name?.trim() || '';
+  const resolvedP1Name =
+    rawP1Name && rawP1Name !== 'Player 1' && rawP1Name !== 'Player'
+      ? rawP1Name
+      : p1DisplayName?.trim() || rawP1Name || 'Player 1';
+  const resolvedP2Name = gameState.players.p2.name?.trim() || 'Player 2';
+
   const liveRef = useRef({
     gameState,
+    myOnlineSeat,
+    p1Name: resolvedP1Name,
+    p2Name: resolvedP2Name,
     clashOutcome,
     p1Info,
     p2Info,
     p1Roll,
     p2Roll,
     isKoBlow,
+    finalKoId,
+    immediateFinalKo,
     soundEnabled,
+    p1Speaking,
+    p2Speaking,
     spinningSeat,
   });
   liveRef.current = {
     gameState,
+    myOnlineSeat,
+    p1Name: resolvedP1Name,
+    p2Name: resolvedP2Name,
     clashOutcome,
     p1Info,
     p2Info,
     p1Roll,
     p2Roll,
     isKoBlow,
+    finalKoId,
+    immediateFinalKo,
     soundEnabled,
+    p1Speaking,
+    p2Speaking,
     spinningSeat,
   };
 
@@ -1498,6 +1568,8 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
     throwDust: false,
     centerBurst: false,
     impactBurst: false,
+    finalKoEntered: false,
+    finalKoWindupSfx: false,
     fadeOutStarted: false,
   });
 
@@ -1647,13 +1719,20 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
 
       const {
         gameState: gs,
+        myOnlineSeat: seatOnline,
+        p1Name: liveP1Name,
+        p2Name: liveP2Name,
         clashOutcome: clash,
         p1Info: info1,
         p2Info: info2,
         p1Roll: roll1,
         p2Roll: roll2,
         isKoBlow: koFlag,
+        finalKoId: activeFinalKoId,
+        immediateFinalKo: instantFinalKo,
         soundEnabled: sfxEnabled,
+        p1Speaking: p1VoiceActive,
+        p2Speaking: p2VoiceActive,
         spinningSeat: activeSpinSeat,
       } = liveRef.current;
 
@@ -1692,13 +1771,112 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       const p1Revealed = Boolean(roll1 && p1RevealElapsed !== null && p1RevealElapsed >= p1RevealDuration);
       const p2Revealed = Boolean(roll2 && p2RevealElapsed !== null && p2RevealElapsed >= p2RevealDuration);
 
-      // Latch attack timeline once BOTH rolls exist and finish their stepped die lock-in
-      if (clash && p1Revealed && p2Revealed && attackStartedAtRef.current === null) {
+      // Latch attack timeline once BOTH rolls exist and finish their stepped die lock-in (or immediately for instant KO triggers)
+      if (clash && (instantFinalKo || (p1Revealed && p2Revealed)) && attackStartedAtRef.current === null) {
         attackStartedAtRef.current = now;
       }
 
       const attackElapsed =
         attackStartedAtRef.current !== null ? now - attackStartedAtRef.current : null;
+
+      // If this is a match-winning Final KO blow, smoothly transition environment right after dice reveal!
+      // Direction rule: if right player (p2) gets killed -> left (p1) performs; if left (p1) gets killed -> right (p2) performs.
+      const finalKoDir =
+        activeFinalKoId && clash
+          ? resolveFinalKoDirection({
+              p1Hp: gs.players.p1.hp,
+              p2Hp: gs.players.p2.hp,
+              matchWinner: gs.matchWinner,
+              clashWinner: clash.winnerSeat,
+            })
+          : null;
+
+      const koHoldMs = instantFinalKo ? 0 : POST_ROLL_HOLD_MS;
+
+      // Hide top dice HUD 320ms BEFORE Final KO starts so it never pops or lingers over the cinema intro!
+      if (
+        activeFinalKoId &&
+        clash &&
+        finalKoDir &&
+        !instantFinalKo &&
+        attackElapsed !== null &&
+        attackElapsed >= Math.max(0, koHoldMs - 320) &&
+        !flagsRef.current.finalKoEntered
+      ) {
+        setIsFinalKoActive(true);
+        onFinalKoActiveRef.current?.(true);
+      }
+
+      if (
+        activeFinalKoId &&
+        clash &&
+        finalKoDir &&
+        attackElapsed !== null &&
+        attackElapsed >= koHoldMs
+      ) {
+        const koElapsed = attackElapsed - koHoldMs;
+        const koProgress = Math.min(1, koElapsed / FINAL_KO_DURATION_MS);
+        if (!flagsRef.current.finalKoEntered) {
+          flagsRef.current.finalKoEntered = true;
+          setIsFinalKoActive(true);
+          onFinalKoActiveRef.current?.(true);
+        }
+        if (!flagsRef.current.finalKoWindupSfx && koProgress >= 0.08) {
+          flagsRef.current.finalKoWindupSfx = true;
+          if (sfxEnabled) {
+            if (activeFinalKoId === 'snipe') soundFx.playSniperBolt();
+            else if (activeFinalKoId === 'icebreaker') soundFx.playCryoEffect(false);
+            else if (activeFinalKoId === 'the_nuke') soundFx.playNukeEffect(false);
+            else if (activeFinalKoId === 'hollow_purple') soundFx.playHollowPurpleEffect(false);
+          }
+        }
+        if (!flagsRef.current.impactBurst && koProgress >= 0.62) {
+          flagsRef.current.impactBurst = true;
+          if (sfxEnabled) {
+            if (activeFinalKoId === 'snipe') soundFx.playSniperShot();
+            else if (activeFinalKoId === 'icebreaker') soundFx.playCryoEffect(true);
+            else if (activeFinalKoId === 'the_nuke') soundFx.playNukeEffect(true);
+            else if (activeFinalKoId === 'hollow_purple') soundFx.playHollowPurpleEffect(true);
+            else soundFx.playHit(true);
+          }
+        }
+        ctx.clearRect(0, 0, width, height);
+        const winnerIsLeft = finalKoDir.attackerSide === 'left';
+        const viewerRole: FinisherViewerRole = seatOnline
+          ? seatOnline === finalKoDir.killerSeat
+            ? 'attacker'
+            : 'defender'
+          : 'dual';
+        renderFinalKoScene({
+          ctx,
+          w: width,
+          h: height,
+          groundY,
+          progress: koProgress,
+          koId: activeFinalKoId,
+          attackerName: winnerIsLeft ? liveP1Name : liveP2Name,
+          defenderName: winnerIsLeft ? liveP2Name : liveP1Name,
+          attackerColor: '#F8FAFC',
+          defenderColor: '#94A3B8',
+          attackerSide: finalKoDir.attackerSide,
+          viewerRole,
+        });
+
+        // Smooth cinema curtain fade-to-black at the very end (never reveals white battle page underneath!)
+        const outroRemain = FINAL_KO_DURATION_MS - koElapsed;
+        if (outroRemain <= 340) {
+          const curtainAlpha = Math.max(0, Math.min(1, 1 - outroRemain / 340));
+          ctx.fillStyle = `rgba(2, 6, 23, ${curtainAlpha})`;
+          ctx.fillRect(0, 0, width, height);
+        }
+
+        if (koElapsed >= FINAL_KO_DURATION_MS) {
+          triggerComplete();
+          return;
+        }
+        rafId = requestAnimationFrame(render);
+        return;
+      }
 
       const p1IsSword = info1.handKind === 'sword';
       const p2IsSword = info2.handKind === 'sword';
@@ -1734,34 +1912,6 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       if (attackElapsed !== null && clash) {
         if (!flagsRef.current.diceLocked && attackElapsed >= POST_ROLL_HOLD_MS) {
           flagsRef.current.diceLocked = true;
-          const healStyleName = HEAL_ANIM_NAMES[healVariant];
-          if (p1Healed > 0) {
-            spawnHealParticles(p1X, groundY);
-            floatLabelsRef.current.push({
-              x: p1X + 136,
-              y: labelFloatY,
-              text: `+${p1Healed} HP`,
-              subText: `HEAL · ${healStyleName}`,
-              color: '#059669',
-              createdAt: attackElapsed,
-              duration: 1450,
-            });
-          }
-          if (p2Healed > 0) {
-            spawnHealParticles(p2X, groundY);
-            floatLabelsRef.current.push({
-              x: p2X - 136,
-              y: labelFloatY,
-              text: `+${p2Healed} HP`,
-              subText: `HEAL · ${healStyleName}`,
-              color: '#059669',
-              createdAt: attackElapsed,
-              duration: 1450,
-            });
-          }
-          if ((p1Healed > 0 || p2Healed > 0) && sfxEnabled) {
-            soundFx.playCoinBuy();
-          }
         }
 
         if (!flagsRef.current.throwDust && attackElapsed >= THROW_START_MS) {
@@ -1838,9 +1988,12 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
 
           if (isSwordVsShield && shieldOutcome === 'blocked' && shieldDefSeat) {
             const defX = shieldDefSeat === 'p1' ? p1X : p2X;
+            const atkX = shieldDefSeat === 'p1' ? p2X : p1X;
             const defFacing: 1 | -1 = shieldDefSeat === 'p1' ? 1 : -1;
             const shieldX = defX + defFacing * 44;
             const blockStyleName = BLOCK_ANIM_NAMES[blockVariant];
+            const defHealed = shieldDefSeat === 'p1' ? p1Healed : p2Healed;
+            const healStyleName = HEAL_ANIM_NAMES[healVariant];
 
             spawnBurst(shieldX, flightY, 28, ['#38BDF8', '#60A5FA', '#FACC15', '#FFFFFF'], 110, 340, 'line');
             ringsRef.current.push({
@@ -1855,12 +2008,35 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
             floatLabelsRef.current.push({
               x: defX + defFacing * 136,
               y: labelFloatY,
-              text: 'BLOCKED!',
-              subText: `${blockStyleName} · ${clash.damageBlocked ?? 0} DMG deflected`,
-              color: '#1D4ED8',
+              text: defHealed > 0 ? `BLOCKED! +${defHealed} HP` : 'BLOCKED!',
+              subText:
+                defHealed > 0
+                  ? `${healStyleName} · Clean block heal`
+                  : clash.counterDamageDealt && clash.counterDamageDealt > 0
+                  ? `${blockStyleName} · Counter -${clash.counterDamageDealt} DMG!`
+                  : clash.damageDealt > 0
+                  ? `${blockStyleName} · Overwhelm -${clash.damageDealt} chip`
+                  : `${blockStyleName} · ${clash.damageBlocked ?? 0} DMG deflected`,
+              color: defHealed > 0 ? '#059669' : '#1D4ED8',
               createdAt: attackElapsed,
               duration: 1550,
             });
+            if (defHealed > 0) {
+              spawnHealParticles(defX, groundY);
+              if (sfxEnabled) soundFx.playCoinBuy();
+            }
+            if (clash.counterDamageDealt && clash.counterDamageDealt > 0) {
+              spawnBurst(atkX, flightY, 22, ['#38BDF8', '#F59E0B', '#EF4444'], 100, 300, 'line');
+              floatLabelsRef.current.push({
+                x: atkX - defFacing * 120,
+                y: labelFloatY + 34,
+                text: `COUNTER -${clash.counterDamageDealt}`,
+                subText: 'Clean block riposte',
+                color: '#0284C7',
+                createdAt: attackElapsed,
+                duration: 1450,
+              });
+            }
             if (sfxEnabled) soundFx.playHit(false);
           } else {
             const hitSeat: SeatId | null =
@@ -2072,7 +2248,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         baseX: p1X,
         groundY,
         facing: 1,
-        name: gs.players.p1.name,
+        name: liveP1Name,
         stanceLabel: `${info1.code} ${info1.name} (${info1.formulaLabel})`,
         handKind: info1.handKind,
         globalTime: now,
@@ -2085,9 +2261,10 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         isShieldBlocking: p1ShieldBlocking,
         isShieldBroken: p1ShieldBroken,
         shieldCrackProgress: p1ShieldBroken ? crackProgress : 0,
-        isHealing: info1.handKind === 'heal' || p1Healed > 0,
+        isHealing: p1Healed > 0 && attackElapsed !== null && attackElapsed >= IMPACT_MS,
         isActiveTurnHighlight: gs.phase === 'clash_roll' && gs.clashRollSeat === 'p1',
         isKilled: p1IsKilled,
+        isSpeaking: p1VoiceActive,
         killVariant,
         normalHitVariant,
         prepVariant: p1PrepVariant,
@@ -2099,7 +2276,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         baseX: p2X,
         groundY,
         facing: -1,
-        name: gs.players.p2.name,
+        name: liveP2Name,
         stanceLabel: `${info2.code} ${info2.name} (${info2.formulaLabel})`,
         handKind: info2.handKind,
         globalTime: now,
@@ -2112,15 +2289,23 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         isShieldBlocking: p2ShieldBlocking,
         isShieldBroken: p2ShieldBroken,
         shieldCrackProgress: p2ShieldBroken ? crackProgress : 0,
-        isHealing: info2.handKind === 'heal' || p2Healed > 0,
+        isHealing: p2Healed > 0 && attackElapsed !== null && attackElapsed >= IMPACT_MS,
         isActiveTurnHighlight: gs.phase === 'clash_roll' && gs.clashRollSeat === 'p2',
         isKilled: p2IsKilled,
+        isSpeaking: p2VoiceActive,
         killVariant,
         normalHitVariant,
         prepVariant: p2PrepVariant,
         blockVariant,
         healVariant,
       });
+
+      // Imperatively report live stickman separation to Web Audio proximity filter (zero React state churn)
+      if (onDistanceRef.current) {
+        const distNorm = computeStickmanDistanceNormalized(p1Geom.headX, p2Geom.headX, width);
+        const relHoriz = seatOnline === 'p2' ? -distNorm : distNorm;
+        onDistanceRef.current(distNorm, relHoriz);
+      }
 
       // Overhead individual dice boxes (raised cleanly above stickman name & combat labels)
       const trayY = Math.max(206, Math.min(p1Geom.headY, p2Geom.headY) - 118);
@@ -2438,6 +2623,29 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
 
       ctx.restore();
 
+      // Pre-KO smooth dark cinema transition during the final 320ms of POST_ROLL_HOLD_MS so the white arena seamlessly darkens into the finisher!
+      if (
+        activeFinalKoId &&
+        clash &&
+        finalKoDir &&
+        !instantFinalKo &&
+        attackElapsed !== null &&
+        attackElapsed >= Math.max(0, koHoldMs - 320) &&
+        attackElapsed < koHoldMs
+      ) {
+        const preT = Math.max(0, Math.min(1, (attackElapsed - (koHoldMs - 320)) / 320));
+        ctx.save();
+        ctx.fillStyle = `rgba(9, 9, 11, ${preT * 0.94})`;
+        ctx.fillRect(0, 0, width, height);
+        const preBarH = Math.round(Math.min(34, height * 0.068) * preT);
+        if (preBarH > 0) {
+          ctx.fillStyle = '#020617';
+          ctx.fillRect(0, 0, width, preBarH);
+          ctx.fillRect(0, height - preBarH, width, preBarH);
+        }
+        ctx.restore();
+      }
+
       if (attackElapsed !== null && attackElapsed >= TOTAL_ATTACK_MS) {
         triggerComplete();
         return;
@@ -2458,7 +2666,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
   // Determine who can roll in the current turn-wise step
   const activeSeat = gameState.clashRollSeat;
   const activeInfo = activeSeat === 'p1' ? p1Info : p2Info;
-  const activePlayerName = gameState.players[activeSeat].name;
+  const activePlayerName = activeSeat === 'p1' ? resolvedP1Name : resolvedP2Name;
   const isAiWaitingP2 =
     (gameState.mode === 'ai' || gameState.mode === 'demo') && activeSeat === 'p2';
   const canLocalUserRoll =
@@ -2472,7 +2680,9 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
   return (
     <div
       data-testid="stick-figure-clash-overlay"
-      className="fixed inset-0 z-50 bg-white transition-opacity duration-300"
+      className={`fixed inset-0 z-50 transition-opacity duration-200 ${
+        isFinalKoActive || immediateFinalKo ? 'bg-[#09090B]' : 'bg-white'
+      }`}
       style={{ opacity: fadeOpacity }}
     >
       <canvas
@@ -2481,10 +2691,12 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         className="block h-full w-full"
       />
 
-      {/* Top Centered Header + Turn-Wise Roll Status / Controls */}
+      {/* Top Centered Header + Turn-Wise Roll Status / Controls (smoothly fades out during Final KO cinematic) */}
       <div
         data-testid="stickman-roll-stage"
-        className="fixed inset-x-0 top-4 z-10 flex flex-col items-center gap-2.5 px-4 pointer-events-none"
+        className={`fixed inset-x-0 top-4 z-10 flex flex-col items-center gap-2.5 px-4 pointer-events-none transition-opacity duration-300 ${
+          isFinalKoActive ? 'opacity-0' : 'opacity-100'
+        }`}
       >
         <div className="rounded-xl border-2 border-slate-900 bg-white/95 px-4 py-2 shadow-sm text-center pointer-events-auto">
           <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 font-bold">
@@ -2498,14 +2710,14 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
           ) : clashOutcome ? (
             <div className="font-display text-sm sm:text-base font-extrabold text-rose-700 mt-0.5">
               {clashOutcome.shieldOutcome === 'blocked'
-                ? `Shield Blocked! (${clashOutcome.shieldDefenderSeat === 'p1' ? gameState.players.p1.name : gameState.players.p2.name} deflected ${clashOutcome.damageBlocked ?? 0} DMG)`
+                ? `Shield Blocked! (${clashOutcome.shieldDefenderSeat === 'p1' ? resolvedP1Name : resolvedP2Name} deflected ${clashOutcome.damageBlocked ?? 0} DMG)`
                 : clashOutcome.shieldOutcome === 'penetrated'
-                ? `Shield Penetrated! ${clashOutcome.winnerSeat === 'p1' ? gameState.players.p1.name : gameState.players.p2.name} breaks through (${clashOutcome.damageDealt} DMG)!`
+                ? `Shield Penetrated! ${clashOutcome.winnerSeat === 'p1' ? resolvedP1Name : resolvedP2Name} breaks through (${clashOutcome.damageDealt} DMG)!`
                 : clashOutcome.isSwordTie
                 ? 'Clash Draw / Parried!'
                 : clashOutcome.winnerSeat === 'tie'
                 ? 'Defensive Standoff!'
-                : `${clashOutcome.winnerSeat === 'p1' ? gameState.players.p1.name : gameState.players.p2.name} Wins the Clash!`}
+                : `${clashOutcome.winnerSeat === 'p1' ? resolvedP1Name : resolvedP2Name} Wins the Clash!`}
             </div>
           ) : (
             <div className="font-display text-sm sm:text-base font-extrabold text-slate-900 mt-0.5">
@@ -2521,14 +2733,14 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
             data-testid="p1-rolled-dice"
             className="rounded-lg border border-slate-300 bg-white/95 px-3 py-1.5 text-slate-800 shadow-xs"
           >
-            <strong>{gameState.players.p1.name}:</strong>{' '}
+            <strong>{resolvedP1Name}:</strong>{' '}
             {p1Roll ? p1Roll.breakdown : `Pending (${p1Info.dicePoolLabel})`}
           </div>
           <div
             data-testid="p2-rolled-dice"
             className="rounded-lg border border-slate-300 bg-white/95 px-3 py-1.5 text-slate-800 shadow-xs"
           >
-            <strong>{gameState.players.p2.name}:</strong>{' '}
+            <strong>{resolvedP2Name}:</strong>{' '}
             {p2Roll ? p2Roll.breakdown : `Pending (${p2Info.dicePoolLabel})`}
           </div>
         </div>
@@ -2556,7 +2768,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
               >
                 <ShieldAlert className="w-4 h-4 text-amber-400" aria-hidden="true" />
                 {isAiWaitingP2
-                  ? `${gameState.players.p2.name} is rolling ${p2Info.dicePoolLabel}...`
+                  ? `${resolvedP2Name} is rolling ${p2Info.dicePoolLabel}...`
                   : `Waiting for ${activePlayerName} to roll (${activeInfo.dicePoolLabel})...`}
               </div>
             )}
@@ -2569,7 +2781,11 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         <button
           type="button"
           onClick={triggerComplete}
-          className="fixed right-5 top-5 z-20 rounded-lg border border-slate-300 bg-white/90 px-3 py-1.5 text-xs font-bold text-slate-600 shadow-sm transition hover:border-slate-900 hover:text-slate-900 cursor-pointer"
+          className={`fixed top-4 z-20 rounded-lg border px-3 py-1.5 text-xs font-bold shadow-sm transition cursor-pointer ${
+            isFinalKoActive
+              ? 'right-5 border-slate-600 bg-slate-900/80 text-slate-100 hover:border-amber-400 hover:text-amber-300'
+              : 'right-28 border-slate-300 bg-white/90 text-slate-600 hover:border-slate-900 hover:text-slate-900'
+          }`}
         >
           Skip →
         </button>

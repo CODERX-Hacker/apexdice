@@ -1,7 +1,47 @@
-import { AttackSpec, MatchConfig, RoundModifierId, RoundModifierSpec } from './types';
+import { AttackClass, AttackSpec, MatchConfig, RoundModifierId, RoundModifierSpec } from './types';
 
 export const MAX_ACTIVE_SKILLS = 3;
 export const MAX_ATTACK_LEVEL = 2;
+
+export interface AttackClassMeta {
+  id: AttackClass;
+  label: string;
+  shortRule: string;
+  badgeClass: string;
+}
+
+export const ATTACK_CLASS_META: Record<AttackClass, AttackClassMeta> = {
+  Overwhelm: {
+    id: 'Overwhelm',
+    label: 'Overwhelm',
+    shortRule: '+2 DMG when piercing a Shield; bleeds 2 chip DMG on tight blocks (margin ≤1).',
+    badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
+  },
+  Crit: {
+    id: 'Crit',
+    label: 'Crit',
+    shortRule: 'Rolling a natural 6 adds +3 Critical bonus DMG on winning strikes or shield breaches.',
+    badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
+  },
+  Counter: {
+    id: 'Counter',
+    label: 'Counter',
+    shortRule: 'Clean Block (margin 2+) reflects 2–4 Counter riposte DMG back to the attacker.',
+    badgeClass: 'bg-sky-100 text-sky-800 border-sky-300',
+  },
+  Vital: {
+    id: 'Vital',
+    label: 'Vital',
+    shortRule: 'Clean Block (margin 2+) restores partial HP (max +5, never full heal; 0 HP if pierced or >5 DMG).',
+    badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+  },
+  Strike: {
+    id: 'Strike',
+    label: 'Strike',
+    shortRule: 'Balanced core sword attack (Diff 2+ deals direct HP damage).',
+    badgeClass: 'bg-slate-100 text-slate-700 border-slate-300',
+  },
+};
 
 /**
  * Always-available standard starter attack (1D6 Basic Toss).
@@ -13,6 +53,7 @@ export const STARTER_ATTACK: AttackSpec = {
   cost: 0,
   name: 'Basic Toss',
   role: 'Strike',
+  attackClass: 'Strike',
   handKind: 'sword',
   description: 'Standard 1D6 cube roll (always available in your arsenal).',
   levels: [
@@ -46,6 +87,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 1,
     name: 'Quick Jab',
     role: 'Strike',
+    attackClass: 'Strike',
     handKind: 'sword',
     description: 'Reliable 1-credit strike with steady flat bonus damage.',
     levels: [
@@ -74,6 +116,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 1,
     name: 'Iron Buckler',
     role: 'Block',
+    attackClass: 'Counter',
     handKind: 'shield',
     description: 'Raises a sturdy shield to block incoming swords and falls back against low rolls.',
     levels: [
@@ -104,6 +147,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 1,
     name: 'Precision Strike',
     role: 'Combo',
+    attackClass: 'Crit',
     handKind: 'sword',
     description: 'Clean D6 sword strike that triggers a bonus D6 slash on a max roll.',
     levels: [
@@ -134,26 +178,27 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 1,
     name: 'Vital Potion',
     role: 'Heal',
+    attackClass: 'Vital',
     handKind: 'heal',
-    description: 'Drinks a healing potion while raising a shield to guard against incoming attacks.',
+    description: 'Raises a shield; a clean block (margin 2+) drinks a partial potion (no full heal; disrupted if pierced or >5 DMG).',
     levels: [
       {
         level: 1,
-        formulaLabel: '1D6 Shield · Heal +3',
+        formulaLabel: '1D6 Shield · Clean Block Heal +3',
         diceCount: 1,
         dieSides: 6,
         flatBonus: 0,
         healFlat: 3,
-        effectSummary: 'Restores +3 HP & blocks up to 1D6 damage',
+        effectSummary: 'Blocks up to 1D6; clean block (margin 2+) heals up to +3 HP (partial, never full)',
       },
       {
         level: 2,
-        formulaLabel: '1D6 + 1 Shield · Heal +5',
+        formulaLabel: '1D6 + 1 Shield · Clean Block Heal +4',
         diceCount: 1,
         dieSides: 6,
         flatBonus: 1,
-        healFlat: 5,
-        effectSummary: 'Restores +5 HP & blocks 1D6+1 dmg (Max Lv.2)',
+        healFlat: 4,
+        effectSummary: 'Blocks 1D6+1; clean block (margin 2+) heals up to +4 HP (Max Lv.2)',
       },
     ],
   },
@@ -164,6 +209,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 1,
     name: 'Lucky Edge',
     role: 'Economy',
+    attackClass: 'Strike',
     handKind: 'sword',
     description: 'Fair D6 attack that earns a bonus Shop Credit on a high roll.',
     levels: [
@@ -196,6 +242,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 2,
     name: 'Heavy Cross',
     role: 'Strike',
+    attackClass: 'Overwhelm',
     handKind: 'sword',
     description: 'Dependable mid-tier strike with guaranteed flat bonus damage.',
     levels: [
@@ -224,6 +271,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 2,
     name: 'Double Dice',
     role: 'Burst',
+    attackClass: 'Crit',
     handKind: 'sword',
     description: 'Rolls two stepped dice (1st max 6, 2nd max 5) for steady offensive pressure.',
     levels: [
@@ -252,6 +300,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 2,
     name: 'Tower Shield',
     role: 'Block',
+    attackClass: 'Counter',
     handKind: 'shield',
     description: 'Heavy shield guard that blocks incoming swords and rebounds weak strikes.',
     levels: [
@@ -282,6 +331,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 2,
     name: 'Twin Surge',
     role: 'Combo',
+    attackClass: 'Crit',
     handKind: 'sword',
     description: 'Dual stepped dice (max 6, 5) that automatically re-spin any 1 rolled.',
     levels: [
@@ -312,26 +362,27 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 2,
     name: 'Remedy Elixir',
     role: 'Heal',
+    attackClass: 'Vital',
     handKind: 'heal',
-    description: 'Raises a fortified shield while drinking a restorative elixir to recover HP.',
+    description: 'Fortified shield that restores partial HP on a clean block (margin 2+; no full heal, 0 HP if pierced).',
     levels: [
       {
         level: 1,
-        formulaLabel: '1D6 + 2 Shield · Heal +4',
+        formulaLabel: '1D6 + 2 Shield · Clean Block Heal +3',
         diceCount: 1,
         dieSides: 6,
         flatBonus: 2,
-        healFlat: 4,
-        effectSummary: 'Restores +4 HP & blocks up to 1D6+2 dmg',
+        healFlat: 3,
+        effectSummary: 'Blocks up to 1D6+2; clean block (margin 2+) heals up to +3 HP (partial)',
       },
       {
         level: 2,
-        formulaLabel: '1D6 + 3 Shield · Heal +6',
+        formulaLabel: '1D6 + 3 Shield · Clean Block Heal +4',
         diceCount: 1,
         dieSides: 6,
         flatBonus: 3,
-        healFlat: 6,
-        effectSummary: 'Restores +6 HP & blocks up to 1D6+3 dmg (Max Lv.2)',
+        healFlat: 4,
+        effectSummary: 'Blocks 1D6+3; clean block (margin 2+) heals up to +4 HP (Max Lv.2)',
       },
     ],
   },
@@ -344,6 +395,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 3,
     name: 'Crushing Blow',
     role: 'Strike',
+    attackClass: 'Overwhelm',
     handKind: 'sword',
     description: 'High-floor flat damage strike that wins close clashes reliably.',
     levels: [
@@ -372,6 +424,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 3,
     name: 'Mirror Aegis',
     role: 'Block',
+    attackClass: 'Counter',
     handKind: 'shield',
     description: 'Heavy dual-dice stepped shield (max 6, 5) built to deflect big attacks.',
     levels: [
@@ -400,6 +453,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 3,
     name: 'Overdrive Guard',
     role: 'Block',
+    attackClass: 'Counter',
     handKind: 'shield',
     description: 'Tactical shield that automatically re-spins your lowest die for rock-solid blocks.',
     levels: [
@@ -430,26 +484,27 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 3,
     name: 'Phoenix Potion',
     role: 'Heal',
+    attackClass: 'Vital',
     handKind: 'heal',
-    description: 'Golden potion & dual-dice shield that heals strongly while guarding attacks.',
+    description: 'Dual-dice golden shield that grants partial recovery on a clean block (margin 2+; never full heals).',
     levels: [
       {
         level: 1,
-        formulaLabel: '2D (6·5) Shield · Heal +5',
+        formulaLabel: '2D (6·5) Shield · Clean Block Heal +4',
         diceCount: 2,
         dieSides: 6,
         flatBonus: 0,
-        healFlat: 5,
-        effectSummary: 'Restores +5 HP & blocks up to 2D (6·5) dmg',
+        healFlat: 4,
+        effectSummary: 'Blocks 2D (6·5); clean block (margin 2+) heals up to +4 HP (partial)',
       },
       {
         level: 2,
-        formulaLabel: '2D (6·5) + 2 Shield · Heal +7',
+        formulaLabel: '2D (6·5) + 2 Shield · Clean Block Heal +5',
         diceCount: 2,
         dieSides: 6,
         flatBonus: 2,
-        healFlat: 7,
-        effectSummary: 'Restores +7 HP & blocks 2D (6·5)+2 dmg (Max Lv.2)',
+        healFlat: 5,
+        effectSummary: 'Blocks 2D (6·5)+2; clean block (margin 2+) heals up to +5 HP (Max Lv.2)',
       },
     ],
   },
@@ -460,6 +515,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 3,
     name: 'Storm Slash',
     role: 'Combo',
+    attackClass: 'Crit',
     handKind: 'sword',
     description: 'Lightning strike where rolling a 6 triggers 1 bonus stepped slash.',
     levels: [
@@ -492,6 +548,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 4,
     name: 'Titan Hammer',
     role: 'Strike',
+    attackClass: 'Overwhelm',
     handKind: 'sword',
     description: 'Heavy guaranteed damage paired with two stepped dice (max 6, 5).',
     levels: [
@@ -520,6 +577,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 4,
     name: 'Triple Tempest',
     role: 'Burst',
+    attackClass: 'Overwhelm',
     handKind: 'sword',
     description: 'Three stepped dice barrage (1st max 6, 2nd max 5, 3rd max 4).',
     levels: [
@@ -548,6 +606,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 4,
     name: 'Titan Bastion',
     role: 'Block',
+    attackClass: 'Counter',
     handKind: 'shield',
     description: 'Apex 2D (6·5) greatshield where rolling a 6 adds 1 bonus D4 guard.',
     levels: [
@@ -578,26 +637,27 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 4,
     name: 'Solar Elixir',
     role: 'Heal',
+    attackClass: 'Vital',
     handKind: 'heal',
-    description: 'Apex potion & radiant shield that restores massive HP and wards heavy hits.',
+    description: 'Apex radiant shield: clean blocks (margin 2+) trigger capped partial healing (max +5 HP, never full heal).',
     levels: [
       {
         level: 1,
-        formulaLabel: '2D (6·5) + 2 Shield · Heal +6',
+        formulaLabel: '2D (6·5) + 2 Shield · Clean Block Heal +5',
         diceCount: 2,
         dieSides: 6,
         flatBonus: 2,
-        healFlat: 6,
-        effectSummary: 'Restores +6 HP & blocks up to 2D (6·5)+2 dmg',
+        healFlat: 5,
+        effectSummary: 'Blocks 2D (6·5)+2; clean block (margin 2+) heals up to +5 HP (partial)',
       },
       {
         level: 2,
-        formulaLabel: '2D (6·5) + 4 Shield · Heal +8',
+        formulaLabel: '2D (6·5) + 4 Shield · Clean Block Heal +5',
         diceCount: 2,
         dieSides: 6,
         flatBonus: 4,
-        healFlat: 8,
-        effectSummary: 'Restores +8 HP & blocks 2D (6·5)+4 dmg (Max Lv.2)',
+        healFlat: 5,
+        effectSummary: 'Blocks 2D (6·5)+4; clean block (margin 2+) heals up to +5 HP (Max Lv.2)',
       },
     ],
   },
@@ -608,6 +668,7 @@ export const ATTACK_CATALOG: AttackSpec[] = [
     cost: 4,
     name: 'Divine Ward',
     role: 'Block',
+    attackClass: 'Counter',
     handKind: 'shield',
     description: 'Tactical 4.5 fortress shield: rolling a matching pair grants massive bonus defense.',
     levels: [

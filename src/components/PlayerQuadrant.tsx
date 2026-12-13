@@ -9,7 +9,7 @@ import {
   Sword,
   Trophy,
 } from 'lucide-react';
-import { getAttackSpec, MAX_ACTIVE_SKILLS } from '../game/catalog';
+import { ATTACK_CLASS_META, getAttackSpec, MAX_ACTIVE_SKILLS } from '../game/catalog';
 import {
   formatKdRatio,
   getArenaRankFromRating,
@@ -34,6 +34,8 @@ interface QuadrantBoardProps {
   hideP2Choice?: boolean;
   coachHighlightCode?: string;
   hitSeat: SeatId | null;
+  p1Speaking?: boolean;
+  p2Speaking?: boolean;
   onSelectAttack: (seat: SeatId, code: string) => void;
   onLockReady?: (seat: SeatId) => void;
 }
@@ -70,6 +72,7 @@ interface UpperVitalQuadrantProps {
   isReady: boolean;
   phase: TurnPhase;
   justHit: boolean;
+  isSpeaking?: boolean;
 }
 
 const UpperVitalQuadrant: React.FC<UpperVitalQuadrantProps> = ({
@@ -81,6 +84,7 @@ const UpperVitalQuadrant: React.FC<UpperVitalQuadrantProps> = ({
   isReady,
   phase,
   justHit,
+  isSpeaking = false,
 }) => {
   const [ghostHp, setGhostHp] = useState(player.hp);
 
@@ -128,6 +132,17 @@ const UpperVitalQuadrant: React.FC<UpperVitalQuadrantProps> = ({
                   className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold shrink-0 ${roleSpec.badgeLightClass}`}
                 >
                   {roleSpec.shortTag}
+                </span>
+              )}
+              {isSpeaking && (
+                <span
+                  data-testid={`${player.id}-speaking-indicator`}
+                  title={`${player.name} is speaking`}
+                  aria-label={`${player.name} is speaking`}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-100 border border-emerald-400 shrink-0"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+                  <span className="text-[9px] font-mono font-extrabold text-emerald-700">MIC</span>
                 </span>
               )}
             </div>
@@ -349,6 +364,12 @@ const LowerActionQuadrant: React.FC<LowerActionQuadrantProps> = ({
                     <span className="font-display font-bold text-sm text-slate-900 truncate">
                       {spec.name}
                     </span>
+                    <span
+                      title={ATTACK_CLASS_META[spec.attackClass].shortRule}
+                      className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold uppercase tracking-wide shrink-0 ${ATTACK_CLASS_META[spec.attackClass].badgeClass}`}
+                    >
+                      {ATTACK_CLASS_META[spec.attackClass].label}
+                    </span>
                     <span className="font-mono text-xs font-semibold text-emerald-700 shrink-0">
                       Lv.{owned.level}
                     </span>
@@ -395,6 +416,8 @@ export const QuadrantBoard: React.FC<QuadrantBoardProps> = ({
   hideP2Choice = false,
   coachHighlightCode,
   hitSeat,
+  p1Speaking = false,
+  p2Speaking = false,
   onSelectAttack,
   onLockReady,
 }) => {
@@ -415,6 +438,7 @@ export const QuadrantBoard: React.FC<QuadrantBoardProps> = ({
           isReady={readyForClash.p1}
           phase={phase}
           justHit={hitSeat === 'p1'}
+          isSpeaking={p1Speaking}
         />
         <UpperVitalQuadrant
           player={p2}
@@ -424,6 +448,7 @@ export const QuadrantBoard: React.FC<QuadrantBoardProps> = ({
           isReady={readyForClash.p2}
           phase={phase}
           justHit={hitSeat === 'p2'}
+          isSpeaking={p2Speaking}
         />
       </div>
 

@@ -16,21 +16,14 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
-    function isProfileActor() {
-      return isSignedIn() && (
-        (('email_verified' in request.auth.token) && request.auth.token.email_verified == true)
-        || (
-          ('firebase' in request.auth.token)
-          && ('sign_in_provider' in request.auth.token.firebase)
-          && request.auth.token.firebase.sign_in_provider in ['google.com', 'anonymous', 'password']
-        )
-      );
-    }
-
     function isAdmin() {
-      return isVerifiedUser()
+      return isSignedIn()
         && (
-          (('email' in request.auth.token) && request.auth.token.email == 'minecraft132985@gmail.com')
+          (
+            isVerifiedUser()
+            && ('email' in request.auth.token)
+            && request.auth.token.email.lower() == 'minecraft132985@gmail.com'
+          )
           || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
         );
     }
@@ -67,7 +60,7 @@ service cloud.firestore {
 
     function isActorUid(uid) {
       return isValidId(uid) && (
-        (isProfileActor() && request.auth.uid == uid)
+        (isSignedIn() && request.auth.uid == uid)
         || isVerifiedGuestUid(uid)
       );
     }
@@ -188,7 +181,7 @@ service cloud.firestore {
     }
 
     match /profiles/{uid} {
-      function isValidProfile(data) {
+      function isValidProfileCreate(data) {
         return data.keys().hasAll([
             'uid', 'displayName', 'titleTag', 'avatarId', 'accountType', 'isPublic',
             'rating', 'matchesPlayed', 'matchesWon', 'matchesLost',
@@ -205,49 +198,61 @@ service cloud.firestore {
             'totalDamageDealt', 'totalDamageBlocked', 'totalHealed',
             'biggestRoll', 'bestWinStreak', 'currentWinStreak',
             'coinTossWins', 'coinTossTotal', 'favoriteSkill', 'unlockedBadges',
-            'unlockedCharms', 'equippedCharmId',
+            'unlockedCharms', 'equippedCharmId', 'unlockedFinalKos', 'equippedFinalKoId',
             'isBanned', 'banReason', 'adminNote', 'lastSeenMs', 'lastMode',
             'createdAt', 'updatedAt'
           ])
           && isValidId(data.uid)
           && data.uid == uid
           && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
-          && data.titleTag is string && data.titleTag.size() >= 1 && data.titleTag.size() <= 40
+          && data.titleTag is string && data.titleTag.size() <= 40
           && data.avatarId in ['crown', 'sword', 'shield', 'flame', 'dice', 'phoenix', 'titan', 'wolf', 'cyber', 'sovereign']
           && (!('role' in data) || data.role in ['player', 'kid', 'vip', 'moderator', 'operator', 'admin'])
           && (!('nameStyle' in data) || data.nameStyle in ['default', 'gold', 'emerald', 'crimson', 'violet', 'cyber', 'royal'])
           && data.accountType in ['google', 'guest']
           && data.isPublic is bool
-          && data.rating is int && data.rating >= 100 && data.rating <= 5000
-          && data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 100000
-          && data.matchesWon is int && data.matchesWon >= 0 && data.matchesWon <= 100000
-          && data.matchesLost is int && data.matchesLost >= 0 && data.matchesLost <= 100000
-          && data.kills is int && data.kills >= 0 && data.kills <= 500000
-          && data.deaths is int && data.deaths >= 0 && data.deaths <= 500000
-          && data.clashesPlayed is int && data.clashesPlayed >= 0 && data.clashesPlayed <= 1000000
-          && data.clashesWon is int && data.clashesWon >= 0 && data.clashesWon <= 1000000
-          && data.clashesParried is int && data.clashesParried >= 0 && data.clashesParried <= 1000000
-          && data.totalDamageDealt is int && data.totalDamageDealt >= 0 && data.totalDamageDealt <= 10000000
-          && data.totalDamageBlocked is int && data.totalDamageBlocked >= 0 && data.totalDamageBlocked <= 10000000
-          && data.totalHealed is int && data.totalHealed >= 0 && data.totalHealed <= 10000000
-          && data.biggestRoll is int && data.biggestRoll >= 0 && data.biggestRoll <= 500
-          && data.bestWinStreak is int && data.bestWinStreak >= 0 && data.bestWinStreak <= 500
-          && data.currentWinStreak is int && data.currentWinStreak >= 0 && data.currentWinStreak <= 500
-          && data.coinTossWins is int && data.coinTossWins >= 0 && data.coinTossTotal <= 100000 && data.coinTossWins <= 100000
-          && data.coinTossTotal is int && data.coinTossTotal >= 0
-          && data.favoriteSkill is string && data.favoriteSkill.size() >= 1 && data.favoriteSkill.size() <= 10
-          && data.unlockedBadges is list
-          && data.unlockedBadges.size() <= 20
+          && data.rating is number && data.rating >= 0 && data.rating <= 10000
+          && data.matchesPlayed is number && data.matchesPlayed >= 0 && data.matchesPlayed <= 1000000
+          && data.matchesWon is number && data.matchesWon >= 0 && data.matchesWon <= 1000000
+          && data.matchesLost is number && data.matchesLost >= 0 && data.matchesLost <= 1000000
+          && data.kills is number && data.kills >= 0 && data.kills <= 1000000
+          && data.deaths is number && data.deaths >= 0 && data.deaths <= 1000000
+          && data.clashesPlayed is number && data.clashesPlayed >= 0 && data.clashesPlayed <= 5000000
+          && data.clashesWon is number && data.clashesWon >= 0 && data.clashesWon <= 5000000
+          && data.clashesParried is number && data.clashesParried >= 0 && data.clashesParried <= 5000000
+          && data.totalDamageDealt is number && data.totalDamageDealt >= 0 && data.totalDamageDealt <= 50000000
+          && data.totalDamageBlocked is number && data.totalDamageBlocked >= 0 && data.totalDamageBlocked <= 50000000
+          && data.totalHealed is number && data.totalHealed >= 0 && data.totalHealed <= 50000000
+          && data.biggestRoll is number && data.biggestRoll >= 0 && data.biggestRoll <= 1000
+          && data.bestWinStreak is number && data.bestWinStreak >= 0 && data.bestWinStreak <= 1000
+          && data.currentWinStreak is number && data.currentWinStreak >= 0 && data.currentWinStreak <= 1000
+          && data.coinTossWins is number && data.coinTossWins >= 0 && data.coinTossWins <= 1000000
+          && data.coinTossTotal is number && data.coinTossTotal >= 0 && data.coinTossTotal <= 1000000
+          && data.favoriteSkill is string && data.favoriteSkill.size() <= 16
+          && data.unlockedBadges is list && data.unlockedBadges.size() <= 30
           && (data.unlockedBadges.size() == 0 || data.unlockedBadges[0] is string)
-          && (!('unlockedCharms' in data) || (data.unlockedCharms is list && data.unlockedCharms.size() <= 12 && (data.unlockedCharms.size() == 0 || data.unlockedCharms[0] is string)))
-          && (!('equippedCharmId' in data) || data.equippedCharmId == null || (data.equippedCharmId is string && data.equippedCharmId.size() >= 1 && data.equippedCharmId.size() <= 40))
+          && (!('unlockedCharms' in data) || (data.unlockedCharms is list && data.unlockedCharms.size() <= 20 && (data.unlockedCharms.size() == 0 || data.unlockedCharms[0] is string)))
+          && (!('equippedCharmId' in data) || data.equippedCharmId == null || (data.equippedCharmId is string && data.equippedCharmId.size() <= 40))
+          && (!('unlockedFinalKos' in data) || (data.unlockedFinalKos is list && data.unlockedFinalKos.size() <= 20 && (data.unlockedFinalKos.size() == 0 || data.unlockedFinalKos[0] is string)))
+          && (!('equippedFinalKoId' in data) || data.equippedFinalKoId == null || (data.equippedFinalKoId is string && data.equippedFinalKoId.size() <= 40))
           && (!('isBanned' in data) || data.isBanned is bool)
           && (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 200))
           && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 240))
-          && (!('lastSeenMs' in data) || (data.lastSeenMs is int && data.lastSeenMs >= 0))
-          && (!('lastMode' in data) || (data.lastMode is string && data.lastMode.size() >= 1 && data.lastMode.size() <= 32))
+          && (!('lastSeenMs' in data) || (data.lastSeenMs is number && data.lastSeenMs >= 0))
+          && (!('lastMode' in data) || (data.lastMode is string && data.lastMode.size() <= 32))
           && data.createdAt is timestamp
           && data.updatedAt is timestamp;
+      }
+
+      function isSafeProfileUpdate(data, prev) {
+        return data.get('uid', uid) == uid
+          && prev.get('isBanned', false) == false
+          && prev.get('banned', false) == false
+          && data.get('role', 'player') == prev.get('role', 'player')
+          && data.get('isBanned', false) == prev.get('isBanned', false)
+          && data.get('banned', false) == prev.get('banned', false)
+          && data.get('banReason', '') == prev.get('banReason', '')
+          && data.get('adminNote', '') == prev.get('adminNote', '');
       }
 
       allow get: if isValidId(uid) && (
@@ -260,7 +265,7 @@ service cloud.firestore {
       allow list: if resource.data.isPublic == true || isAdmin();
 
       allow create: if isActorUid(uid)
-        && isValidProfile(request.resource.data)
+        && isValidProfileCreate(request.resource.data)
         && (!('role' in request.resource.data) || request.resource.data.role == 'player' || isAdmin())
         && (request.resource.data.avatarId != 'sovereign' || isAdmin())
         && (!('nameStyle' in request.resource.data) || request.resource.data.nameStyle != 'royal' || isAdmin())
@@ -271,32 +276,16 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
 
       allow update: if isValidId(uid)
-        && isValidProfile(request.resource.data)
-        && request.resource.data.uid == resource.data.uid
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.updatedAt == request.time
         && (
-          (
-            isActorUid(uid)
-            && resource.data.get('isBanned', false) == false
-            && request.resource.data.get('role', 'player') == resource.data.get('role', 'player')
-            && (request.resource.data.avatarId != 'sovereign' || resource.data.get('role', 'player') == 'admin' || isAdmin())
-            && (request.resource.data.get('nameStyle', 'default') != 'royal' || resource.data.get('role', 'player') == 'admin' || isAdmin())
-            && request.resource.data.get('isBanned', false) == resource.data.get('isBanned', false)
-            && request.resource.data.get('banReason', '') == resource.data.get('banReason', '')
-            && request.resource.data.get('adminNote', '') == resource.data.get('adminNote', '')
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'displayName', 'titleTag', 'avatarId', 'nameStyle', 'accountType', 'isPublic',
-              'rating', 'matchesPlayed', 'matchesWon', 'matchesLost',
-              'kills', 'deaths', 'clashesPlayed', 'clashesWon', 'clashesParried',
-              'totalDamageDealt', 'totalDamageBlocked', 'totalHealed',
-              'biggestRoll', 'bestWinStreak', 'currentWinStreak',
-              'coinTossWins', 'coinTossTotal', 'favoriteSkill', 'unlockedBadges',
-              'unlockedCharms', 'equippedCharmId',
-              'lastSeenMs', 'lastMode', 'updatedAt'
-            ])
+          isAdmin()
+          || (
+            (
+              (isSignedIn() && request.auth.uid == uid)
+              || isVerifiedGuestUid(uid)
+              || (isSignedIn() && isValidGuestUid(uid))
+            )
+            && isSafeProfileUpdate(request.resource.data, resource.data)
           )
-          || isAdmin()
         );
 
       allow delete: if isAdmin() && isValidId(uid);
@@ -465,6 +454,49 @@ service cloud.firestore {
 
       allow delete: if isValidRoomCode(roomId)
         && (resource.data.status == 'waiting' || isAdmin());
+
+      match /voiceSignals/{signalId} {
+        function isValidVoiceSignal(data) {
+          return data.keys().hasAll([
+              'signalId', 'roomCode', 'senderSeat', 'kind', 'payload', 'createdAt'
+            ])
+            && data.keys().hasOnly([
+              'signalId', 'roomCode', 'senderSeat', 'kind', 'payload', 'createdAt'
+            ])
+            && isValidId(data.signalId)
+            && data.signalId == signalId
+            && data.signalId.size() <= 64
+            && isValidRoomCode(data.roomCode)
+            && data.roomCode == roomId
+            && data.senderSeat in ['p1', 'p2']
+            && data.kind in ['offer', 'answer', 'ice']
+            && data.payload is string
+            && data.payload.size() >= 2
+            && data.payload.size() <= 16000
+            && data.createdAt is timestamp;
+        }
+
+        allow get, list: if isValidRoomCode(roomId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && get(/databases/$(database)/documents/rooms/$(roomId)).data.status != 'finished';
+
+        allow create: if isValidRoomCode(roomId)
+          && isValidId(signalId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && get(/databases/$(database)/documents/rooms/$(roomId)).data.status != 'finished'
+          && isValidVoiceSignal(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isValidRoomCode(roomId)
+          && isValidId(signalId)
+          && (
+            isAdmin()
+            || !exists(/databases/$(database)/documents/rooms/$(roomId))
+            || get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'finished'
+          );
+      }
     }
   }
 }
