@@ -263,11 +263,12 @@ export class ProximityVoiceController {
     if (typeof document !== 'undefined' && !this.hiddenAudioEl) {
       const audioEl = document.createElement('audio');
       audioEl.autoplay = true;
-      audioEl.muted = true;
+      audioEl.muted = false;
       audioEl.srcObject = stream;
       void audioEl.play().catch(() => {});
       this.hiddenAudioEl = audioEl;
     } else if (this.hiddenAudioEl) {
+      this.hiddenAudioEl.muted = false;
       this.hiddenAudioEl.srcObject = stream;
     }
 
