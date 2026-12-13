@@ -28,9 +28,9 @@ export type TurnPhase =
   | 'round_over'
   | 'match_over';
 
-export type AttackRole = 'Strike' | 'Burst' | 'Sustain' | 'Combo' | 'Economy';
+export type AttackRole = 'Strike' | 'Burst' | 'Block' | 'Heal' | 'Sustain' | 'Combo' | 'Economy';
 
-export type HandItemKind = 'sword' | 'heal';
+export type HandItemKind = 'sword' | 'shield' | 'heal';
 
 export type AttackLevel = 1 | 2;
 
@@ -139,10 +139,12 @@ export interface HandClashSnapshot {
   leftKind: HandItemKind;
   rightKind: HandItemKind;
   swordCount: number;
+  shieldCount?: number;
   healCount: number;
   stanceLabel: string;
   diceValue: number;
   healedAmount: number;
+  shieldBlockedAmount?: number;
   damageTakenTotal: number;
   hpLost: number;
 }
@@ -155,7 +157,10 @@ export interface ClashOutcome {
   difference: number;
   winnerSeat: SeatId | 'tie';
   isSwordTie: boolean;
+  shieldOutcome?: 'none' | 'blocked' | 'penetrated';
+  shieldDefenderSeat?: SeatId | null;
   damageDealt: number;
+  damageBlocked?: number;
   streakBonusApplied: number;
   modifierBonusApplied: number;
   summary: string;
@@ -218,6 +223,8 @@ export interface GameState {
   matchWinner: SeatId | null;
   stats: MatchStats;
   seatStats: Record<SeatId, SeatMatchTelemetry>;
+  activeCharms?: Record<SeatId, string | null>;
+  activeRoles?: Record<SeatId, string | null>;
   log: CombatLogEntry[];
 }
 

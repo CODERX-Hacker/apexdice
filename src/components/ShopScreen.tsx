@@ -6,8 +6,9 @@ import {
   Coins,
   Dices,
   FastForward,
-  HeartPulse,
+  FlaskConical,
   RefreshCw,
+  Shield,
   ShoppingBag,
   Shuffle,
   Sparkles,
@@ -37,14 +38,23 @@ function HandKindTag({ kind }: { kind: HandItemKind }) {
     return (
       <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-rose-700 shrink-0">
         <Sword className="w-3.5 h-3.5" aria-hidden="true" />
-        SWORD
+        ATTACK
+      </span>
+    );
+  }
+  if (kind === 'shield') {
+    return (
+      <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-sky-700 shrink-0">
+        <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+        BLOCK
       </span>
     );
   }
   if (kind === 'heal') {
     return (
       <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-emerald-700 shrink-0">
-        <HeartPulse className="w-3.5 h-3.5" aria-hidden="true" />
+        <FlaskConical className="w-3.5 h-3.5" aria-hidden="true" />
+        <Shield className="w-3.5 h-3.5" aria-hidden="true" />
         HEAL
       </span>
     );

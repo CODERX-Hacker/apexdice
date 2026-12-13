@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   BookOpen,
   Bot,
@@ -8,7 +8,6 @@ import {
   KeyRound,
   LogIn,
   Megaphone,
-  Shield,
   SlidersHorizontal,
   UserCheck,
   Users,
@@ -16,7 +15,15 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { formatKdRatio, getArenaRankFromRating, PlayerProfile } from '../game/profileStats';
+import { createLogoTapState, registerLogoTap } from '../game/adminGate';
+import {
+  formatKdRatio,
+  getArenaRankFromRating,
+  getCharmSpec,
+  getNameStyleSpec,
+  getRoleSpec,
+  PlayerProfile,
+} from '../game/profileStats';
 import { AiDifficulty } from '../game/types';
 import { getFirebaseAuthConsoleUrl } from '../services/profileService';
 import { AvatarEmblem } from './AvatarEmblem';
@@ -26,7 +33,6 @@ interface TitleScreenProps {
   profile: PlayerProfile | null;
   authBusy: boolean;
   authError?: string;
-  isAdmin?: boolean;
   announcementBanner?: string;
   maintenanceMode?: boolean;
   onDismissAuthError?: () => void;
@@ -51,7 +57,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   profile,
   authBusy,
   authError = '',
-  isAdmin = false,
   announcementBanner = '',
   maintenanceMode = false,
   onDismissAuthError,
@@ -69,9 +74,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenAdmin,
 }) => {
   const [imgError, setImgError] = useState(false);
+  const logoTapRef = useRef(createLogoTapState());
+
+  const handleLogoTap = () => {
+    if (!onOpenAdmin) return;
+    const { next, triggered } = registerLogoTap(logoTapRef.current);
+    logoTapRef.current = next;
+    if (triggered) {
+      onOpenAdmin();
+    }
+  };
 
   const rank = profile ? getArenaRankFromRating(profile.rating) : null;
   const kdText = profile ? formatKdRatio(profile.kills, profile.deaths) : '0.00';
+  const equippedCharm = getCharmSpec(profile?.equippedCharmId);
+  const roleSpec = profile ? getRoleSpec(profile.role) : null;
+  const nameStyleSpec = profile ? getNameStyleSpec(profile.nameStyle) : null;
 
   return (
     <div className="relative min-h-screen w-full overflow-hidden bg-[#0A1513] flex flex-col justify-between">
@@ -99,46 +117,66 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Main Left-Third Composition over Calm Negative Space */}
       <main className="relative z-10 flex-1 flex items-center px-6 sm:px-12 lg:px-20 py-8 max-w-7xl w-full mx-auto">
-        <div className="w-full max-w-lg space-y-6">
+        <div className="w-full max-w-lg space-y-6 animate-panel-enter">
           {/* Bespoke inline SVG crest + Title Lockup */}
           <div className="space-y-3">
-            <div className="flex items-center gap-3.5">
+            <button
+              type="button"
+              data-testid="app-logo-trigger"
+              aria-label="DiceFight logo"
+              onClick={handleLogoTap}
+              className="flex items-center gap-3.5 text-left select-none bg-transparent border-0 p-0 focus:outline-none"
+            >
               <svg
-                width="46"
-                height="46"
+                width="52"
+                height="52"
                 viewBox="0 0 64 64"
                 aria-hidden="true"
-                className="shrink-0"
+                className="shrink-0 drop-shadow-[0_0_16px_rgba(245,158,11,0.55)] transition-transform hover:scale-110"
               >
+                <defs>
+                  <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#FBBF24" />
+                    <stop offset="50%" stopColor="#D97706" />
+                    <stop offset="100%" stopColor="#B45309" />
+                  </linearGradient>
+                  <linearGradient id="emeraldGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stopColor="#065F46" />
+                    <stop offset="100%" stopColor="#022C22" />
+                  </linearGradient>
+                </defs>
                 <polygon
-                  points="32,6 58,52 6,52"
-                  fill="#D99432"
-                  stroke="#0A1513"
+                  points="32,2 62,56 2,56"
+                  fill="url(#goldGrad)"
+                  stroke="#FDE68A"
                   strokeWidth="2.5"
                   strokeLinejoin="round"
                 />
                 <polygon
-                  points="32,16 49,47 15,47"
-                  fill="#102521"
-                  stroke="#F5D08A"
-                  strokeWidth="1.4"
+                  points="32,11 54,50 10,50"
+                  fill="url(#emeraldGrad)"
+                  stroke="#F59E0B"
+                  strokeWidth="1.8"
                 />
-                <circle cx="32" cy="36" r="4.5" fill="#F5D08A" />
+                <rect x="23" y="23" width="18" height="18" rx="3.5" fill="#FFFBEB" stroke="#B45309" strokeWidth="1.8" transform="rotate(45 32 32)" />
+                <circle cx="27" cy="27" r="2.2" fill="#022C22" />
+                <circle cx="37" cy="37" r="2.2" fill="#022C22" />
+                <circle cx="32" cy="32" r="3" fill="#D97706" />
               </svg>
               <div>
                 <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-[#F6F1E5] leading-[1.06] [text-wrap:balance]">
-                  Apex Dice
+                  DiceFight
                 </h1>
                 <p className="font-mono text-sm text-amber-400/95 tracking-wide mt-0.5">
-                  Tri-Shop Arena · Actions 1.1 to 4.5
+                  Tactical Dice Combat Arena · Actions 1.1 to 4.5
                 </p>
               </div>
-            </div>
+            </button>
 
             <p className="text-sm sm:text-[15px] leading-relaxed text-[#C9D3CE] max-w-md">
               Roll the triangular shop die six times to unlock three decimal attacks, spend credits
-              to upgrade formulas up to 5D6, and duel with fair D6 dice against AI, locally, or
-              online by room code.
+              to upgrade stepped multi-dice skills, and duel against AI, locally, or online by room
+              code.
             </p>
           </div>
 
@@ -177,18 +215,33 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     variant="dark"
                   />
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-display font-bold text-sm text-[#F6F1E5] truncate">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span
+                        className={`font-display font-bold text-sm truncate ${
+                          nameStyleSpec ? nameStyleSpec.darkClass : 'text-[#F6F1E5]'
+                        }`}
+                      >
                         {profile.displayName}
                       </span>
+                      {roleSpec && (
+                        <span
+                          title={roleSpec.powerSummary}
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold shrink-0 ${roleSpec.badgeDarkClass}`}
+                        >
+                          {roleSpec.shortTag}
+                        </span>
+                      )}
                       <span className="text-[11px] font-mono text-[#8AA198] shrink-0">
-                        {profile.accountType === 'guest' ? 'Guest' : 'Google'}
+                        {profile.titleTag}
                       </span>
                     </div>
                     <div className="font-mono text-xs text-[#C9D3CE] tabular-nums truncate">
                       <span className="text-amber-300">{rank.name}</span> · {profile.rating} MMR ·{' '}
                       <span className="text-emerald-300 font-bold">{kdText} K/D</span> (
                       {profile.kills}/{profile.deaths})
+                      {equippedCharm && (
+                        <span className="text-amber-200/90"> · Charm: {equippedCharm.name}</span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -382,26 +435,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <Crown className="w-4 h-4 text-amber-400/90" aria-hidden="true" />
               Leaderboard
             </button>
-            {onOpenAdmin && (
-              <>
-                <span className="text-[#4F6860]" aria-hidden="true">
-                  ·
-                </span>
-                <button
-                  type="button"
-                  data-testid="title-admin-btn"
-                  onClick={onOpenAdmin}
-                  className={`inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                    isAdmin
-                      ? 'text-amber-300 hover:text-amber-200 font-bold'
-                      : 'text-[#C9D3CE] hover:text-amber-300 font-medium'
-                  }`}
-                >
-                  <Shield className="w-4 h-4 text-amber-400" aria-hidden="true" />
-                  {isAdmin ? 'Admin Panel' : 'Admin'}
-                </button>
-              </>
-            )}
           </div>
         </div>
       </main>

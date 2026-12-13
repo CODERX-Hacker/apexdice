@@ -44,15 +44,22 @@ import {
   AppliedMatchResult,
   ArenaGlobalConfig,
   AvatarId,
+  buildMaxedProfileStats,
   createDefaultProfile,
   DEFAULT_ARENA_GLOBAL_CONFIG,
+  getCharmSpec,
+  isFirebaseAdminUser,
   MatchHistoryEntry,
   MatchOutcomePayload,
   mergeLeaderboardEntries,
+  NameStyleId,
+  OWNER_DISPLAY_NAME,
   PlayerProfile,
   sanitizeArenaGlobalConfig,
   sanitizeAvatarId,
   sanitizeDisplayName,
+  sanitizeNameStyle,
+  sanitizeRole,
   TITLE_TAGS,
 } from '../game/profileStats';
 
@@ -139,20 +146,30 @@ function readLocalProfile(): PlayerProfile | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
     if (!parsed || typeof parsed.uid !== 'string') return null;
+    const role = sanitizeRole(parsed.role);
     const base = createDefaultProfile({
       uid: parsed.uid,
       displayName: parsed.displayName,
       accountType: parsed.accountType === 'google' ? 'google' : 'guest',
-      avatarId: sanitizeAvatarId(parsed.avatarId ?? 'dice'),
+      avatarId: sanitizeAvatarId(parsed.avatarId ?? 'dice', role === 'admin'),
+      role,
+      nameStyle: sanitizeNameStyle(parsed.nameStyle),
     });
     return {
       ...base,
       ...parsed,
       isPublic: true,
-      avatarId: sanitizeAvatarId(parsed.avatarId ?? base.avatarId),
+      role,
+      nameStyle: sanitizeNameStyle(parsed.nameStyle),
+      avatarId: sanitizeAvatarId(parsed.avatarId ?? base.avatarId, role === 'admin'),
       displayName: sanitizeDisplayName(parsed.displayName ?? '', base.displayName),
       titleTag: sanitizeDisplayName(parsed.titleTag ?? '', base.titleTag),
       unlockedBadges: Array.isArray(parsed.unlockedBadges) ? parsed.unlockedBadges.slice(0, 20) : [],
+      unlockedCharms: Array.isArray(parsed.unlockedCharms) ? parsed.unlockedCharms.slice(0, 12) : [],
+      equippedCharmId:
+        typeof parsed.equippedCharmId === 'string' && getCharmSpec(parsed.equippedCharmId)
+          ? parsed.equippedCharmId
+          : null,
     };
   } catch {
     return null;
@@ -224,11 +241,14 @@ function sanitizeTitleTag(raw: string): string {
 }
 
 function toFirestoreProfileFields(p: PlayerProfile) {
+  const role = sanitizeRole(p.role);
   return {
     uid: p.uid,
     displayName: sanitizeDisplayName(p.displayName, 'Arena Duelist'),
     titleTag: sanitizeTitleTag(p.titleTag),
-    avatarId: sanitizeAvatarId(p.avatarId),
+    nameStyle: sanitizeNameStyle(p.nameStyle),
+    role,
+    avatarId: sanitizeAvatarId(p.avatarId, role === 'admin'),
     accountType: (p.accountType === 'google' ? 'google' : 'guest') as AccountType,
     isPublic: p.isPublic !== false,
     rating: Math.max(100, Math.min(5000, Math.round(p.rating))),
@@ -250,6 +270,8 @@ function toFirestoreProfileFields(p: PlayerProfile) {
     coinTossTotal: Math.max(0, Math.min(100000, Math.round(p.coinTossTotal))),
     favoriteSkill: (p.favoriteSkill || '0.0').slice(0, 10),
     unlockedBadges: p.unlockedBadges.slice(0, 20),
+    unlockedCharms: (p.unlockedCharms ?? []).slice(0, 12),
+    equippedCharmId: getCharmSpec(p.equippedCharmId)?.id ?? null,
     isBanned: Boolean(p.isBanned),
     banReason: String(p.banReason ?? '').slice(0, 200),
     adminNote: String(p.adminNote ?? '').slice(0, 240),
@@ -260,12 +282,15 @@ function toFirestoreProfileFields(p: PlayerProfile) {
 
 function docToProfile(raw: Record<string, unknown>, fallbackUid: string): PlayerProfile {
   const accountType: AccountType = raw.accountType === 'google' ? 'google' : 'guest';
-  const def = createDefaultProfile({ uid: fallbackUid, accountType });
+  const role = sanitizeRole(typeof raw.role === 'string' ? raw.role : 'player');
+  const def = createDefaultProfile({ uid: fallbackUid, accountType, role });
   return {
     uid: typeof raw.uid === 'string' ? raw.uid : fallbackUid,
     displayName: sanitizeDisplayName(String(raw.displayName ?? ''), def.displayName),
     titleTag: sanitizeTitleTag(String(raw.titleTag ?? def.titleTag)),
-    avatarId: sanitizeAvatarId(String(raw.avatarId ?? def.avatarId)),
+    nameStyle: sanitizeNameStyle(typeof raw.nameStyle === 'string' ? raw.nameStyle : 'default'),
+    role,
+    avatarId: sanitizeAvatarId(String(raw.avatarId ?? def.avatarId), role === 'admin'),
     accountType,
     isPublic: raw.isPublic !== false,
     rating: Number(raw.rating ?? def.rating),
@@ -287,6 +312,11 @@ function docToProfile(raw: Record<string, unknown>, fallbackUid: string): Player
     coinTossTotal: Number(raw.coinTossTotal ?? 0),
     favoriteSkill: String(raw.favoriteSkill ?? '0.0'),
     unlockedBadges: Array.isArray(raw.unlockedBadges) ? (raw.unlockedBadges as string[]) : [],
+    unlockedCharms: Array.isArray(raw.unlockedCharms) ? (raw.unlockedCharms as string[]).slice(0, 12) : [],
+    equippedCharmId:
+      typeof raw.equippedCharmId === 'string' && getCharmSpec(raw.equippedCharmId)
+        ? raw.equippedCharmId
+        : null,
     isBanned: Boolean(raw.isBanned),
     banReason: String(raw.banReason ?? ''),
     adminNote: String(raw.adminNote ?? ''),
@@ -328,8 +358,68 @@ async function runLoadOrCreateCloudProfile(
     handleFirestoreError(error, OperationType.GET, path);
   }
 
+  const isOwnerAdmin = isFirebaseAdminUser(user);
+
   if (snap.exists()) {
     const loaded = docToProfile(snap.data() as Record<string, unknown>, user.uid);
+    if (isOwnerAdmin) {
+      const ownerLabel =
+        loaded.displayName && !loaded.displayName.toLowerCase().includes('@') && loaded.displayName !== 'Arena Duelist'
+          ? loaded.displayName
+          : OWNER_DISPLAY_NAME;
+      const maxed = buildMaxedProfileStats(
+        { ...loaded, accountType: 'google', role: 'admin' },
+        ownerLabel,
+        { asAdminOwner: true },
+      );
+      const needsSync =
+        loaded.rating < 2950 ||
+        loaded.role !== 'admin' ||
+        loaded.avatarId !== 'sovereign' ||
+        loaded.unlockedCharms.length < maxed.unlockedCharms.length ||
+        loaded.unlockedBadges.length < maxed.unlockedBadges.length ||
+        loaded.displayName !== maxed.displayName;
+      if (needsSync) {
+        const safe = toFirestoreProfileFields(maxed);
+        try {
+          await updateDoc(ref, {
+            displayName: safe.displayName,
+            titleTag: safe.titleTag,
+            nameStyle: safe.nameStyle,
+            role: safe.role,
+            avatarId: safe.avatarId,
+            accountType: safe.accountType,
+            isPublic: safe.isPublic,
+            rating: safe.rating,
+            matchesPlayed: safe.matchesPlayed,
+            matchesWon: safe.matchesWon,
+            matchesLost: safe.matchesLost,
+            kills: safe.kills,
+            deaths: safe.deaths,
+            clashesPlayed: safe.clashesPlayed,
+            clashesWon: safe.clashesWon,
+            clashesParried: safe.clashesParried,
+            totalDamageDealt: safe.totalDamageDealt,
+            totalDamageBlocked: safe.totalDamageBlocked,
+            totalHealed: safe.totalHealed,
+            biggestRoll: safe.biggestRoll,
+            bestWinStreak: safe.bestWinStreak,
+            currentWinStreak: safe.currentWinStreak,
+            coinTossWins: safe.coinTossWins,
+            coinTossTotal: safe.coinTossTotal,
+            favoriteSkill: safe.favoriteSkill,
+            unlockedBadges: safe.unlockedBadges,
+            unlockedCharms: safe.unlockedCharms,
+            equippedCharmId: safe.equippedCharmId,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, path);
+        }
+      }
+      return maxed;
+    }
+
     if (loaded.accountType !== accountType && accountType === 'google') {
       const upgraded: PlayerProfile = {
         ...loaded,
@@ -353,27 +443,34 @@ async function runLoadOrCreateCloudProfile(
     return loaded;
   }
 
-  const baseName =
-    seedFromGuest && seedFromGuest.displayName !== 'Guest Duelist'
-      ? seedFromGuest.displayName
-      : user.isAnonymous
-      ? `Guest_${user.uid.slice(0, 4).toUpperCase()}`
-      : isPasswordGuest
-      ? user.displayName || user.email?.split('@')[0] || 'Guest Duelist'
-      : user.displayName?.split(' ')[0] || user.displayName || 'Arena Duelist';
+  const baseName = isOwnerAdmin
+    ? OWNER_DISPLAY_NAME
+    : seedFromGuest && seedFromGuest.displayName !== 'Guest Duelist'
+    ? seedFromGuest.displayName
+    : user.isAnonymous
+    ? `Guest_${user.uid.slice(0, 4).toUpperCase()}`
+    : isPasswordGuest
+    ? user.displayName || user.email?.split('@')[0] || 'Guest Duelist'
+    : user.displayName?.split(' ')[0] || user.displayName || 'Arena Duelist';
 
-  const fresh: PlayerProfile = seedFromGuest
+  const baseProfile: PlayerProfile = seedFromGuest
     ? {
         ...seedFromGuest,
         uid: user.uid,
         accountType,
+        role: isOwnerAdmin ? 'admin' : 'player',
         displayName: sanitizeDisplayName(baseName, 'Arena Duelist'),
       }
     : createDefaultProfile({
         uid: user.uid,
         displayName: baseName,
         accountType,
+        role: isOwnerAdmin ? 'admin' : 'player',
       });
+
+  const fresh: PlayerProfile = isOwnerAdmin
+    ? buildMaxedProfileStats(baseProfile, OWNER_DISPLAY_NAME, { asAdminOwner: true })
+    : baseProfile;
 
   const safeFields = toFirestoreProfileFields(fresh);
   const { isBanned: _isBanned, banReason: _banReason, adminNote: _adminNote, ...createFields } =
@@ -882,13 +979,25 @@ export async function signOutAccount(): Promise<void> {
 export async function updateProfileIdentity(
   profile: PlayerProfile,
   user: User | null,
-  updates: { displayName: string; titleTag: string; avatarId: AvatarId },
+  updates: {
+    displayName: string;
+    titleTag: string;
+    avatarId: AvatarId;
+    nameStyle?: NameStyleId;
+  },
 ): Promise<PlayerProfile> {
+  const isOwnerAdmin = sanitizeRole(profile.role) === 'admin' || isFirebaseAdminUser(user);
+  const nextAvatar = sanitizeAvatarId(updates.avatarId, isOwnerAdmin);
+  const requestedStyle = sanitizeNameStyle(updates.nameStyle ?? profile.nameStyle);
+  const nextStyle: NameStyleId =
+    requestedStyle === 'royal' && !isOwnerAdmin ? 'gold' : requestedStyle;
+
   const next: PlayerProfile = {
     ...profile,
     displayName: sanitizeDisplayName(updates.displayName, profile.displayName),
     titleTag: sanitizeTitleTag(updates.titleTag),
-    avatarId: sanitizeAvatarId(updates.avatarId),
+    nameStyle: nextStyle,
+    avatarId: nextAvatar,
   };
 
   const guestSession = getActiveGuestSession();
@@ -911,6 +1020,7 @@ export async function updateProfileIdentity(
       batch.update(doc(db, 'profiles', profile.uid), {
         displayName: next.displayName,
         titleTag: next.titleTag,
+        nameStyle: next.nameStyle ?? 'default',
         avatarId: next.avatarId,
         updatedAt: serverTimestamp(),
       });
@@ -919,7 +1029,57 @@ export async function updateProfileIdentity(
       await updateDoc(doc(db, 'profiles', profile.uid), {
         displayName: next.displayName,
         titleTag: next.titleTag,
+        nameStyle: next.nameStyle ?? 'default',
         avatarId: next.avatarId,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+  return next;
+}
+
+export async function updateEquippedCharm(
+  profile: PlayerProfile,
+  user: User | null,
+  charmId: string | null,
+): Promise<PlayerProfile> {
+  const validCharmId =
+    charmId && profile.unlockedCharms.includes(charmId) && getCharmSpec(charmId)
+      ? charmId
+      : null;
+
+  const next: PlayerProfile = {
+    ...profile,
+    equippedCharmId: validCharmId,
+  };
+
+  const guestSession = getActiveGuestSession();
+  const isGuestCloud = !user && guestSession && guestSession.uid === profile.uid;
+
+  if (profile.uid === LOCAL_GUEST_UID || (!user && !isGuestCloud)) {
+    writeLocalProfile(next);
+    return next;
+  }
+
+  const path = `profiles/${profile.uid}`;
+  try {
+    if (isGuestCloud && guestSession) {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'guestProofs', guestSession.uid), {
+        uid: guestSession.uid,
+        secret: guestSession.authSecret,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'profiles', profile.uid), {
+        equippedCharmId: validCharmId,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } else {
+      await updateDoc(doc(db, 'profiles', profile.uid), {
+        equippedCharmId: validCharmId,
         updatedAt: serverTimestamp(),
       });
     }
@@ -970,6 +1130,8 @@ export async function recordMatchOutcomeToProfile(
     coinTossTotal: fields.coinTossTotal,
     favoriteSkill: fields.favoriteSkill,
     unlockedBadges: fields.unlockedBadges,
+    unlockedCharms: fields.unlockedCharms,
+    equippedCharmId: fields.equippedCharmId,
     updatedAt: serverTimestamp(),
   };
 
@@ -1138,6 +1300,21 @@ export async function fetchAllFirebaseProfilesAdmin(): Promise<PlayerProfile[]> 
   }
 }
 
+export async function fetchPublicFirebaseProfiles(): Promise<PlayerProfile[]> {
+  try {
+    const q = query(
+      collection(db, 'profiles'),
+      where('isPublic', '==', true),
+      orderBy('rating', 'desc'),
+      limit(50),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => docToProfile(d.data() as Record<string, unknown>, d.id));
+  } catch {
+    return [];
+  }
+}
+
 export async function updatePlayerProfileAdmin(
   targetUid: string,
   nextProfile: PlayerProfile,
@@ -1148,6 +1325,8 @@ export async function updatePlayerProfileAdmin(
     await updateDoc(doc(db, 'profiles', targetUid), {
       displayName: safe.displayName,
       titleTag: safe.titleTag,
+      nameStyle: safe.nameStyle,
+      role: safe.role,
       avatarId: safe.avatarId,
       isPublic: safe.isPublic,
       rating: safe.rating,
@@ -1169,6 +1348,8 @@ export async function updatePlayerProfileAdmin(
       coinTossTotal: safe.coinTossTotal,
       favoriteSkill: safe.favoriteSkill,
       unlockedBadges: safe.unlockedBadges,
+      unlockedCharms: safe.unlockedCharms,
+      equippedCharmId: safe.equippedCharmId,
       isBanned: safe.isBanned,
       banReason: safe.banReason,
       adminNote: safe.adminNote,
@@ -1228,6 +1409,9 @@ export async function saveArenaGlobalConfig(
       defaultStartingCredits: safe.defaultStartingCredits,
       defaultCreditsPerTurn: safe.defaultCreditsPerTurn,
       defaultTargetWins: safe.defaultTargetWins,
+      charmsEnabled: safe.charmsEnabled,
+      charmDropRatePct: safe.charmDropRatePct,
+      strongMoveRarityBias: safe.strongMoveRarityBias,
       updatedBy: safe.updatedBy,
       updatedAtMs: safe.updatedAtMs,
       updatedAt: serverTimestamp(),

@@ -3,13 +3,20 @@ import {
   CheckCircle2,
   Coins,
   Flame,
-  HeartPulse,
+  FlaskConical,
   Lock,
+  Shield,
   Sword,
   Trophy,
 } from 'lucide-react';
 import { getAttackSpec, MAX_ACTIVE_SKILLS } from '../game/catalog';
-import { formatKdRatio, getArenaRankFromRating, PlayerProfile } from '../game/profileStats';
+import {
+  formatKdRatio,
+  getArenaRankFromRating,
+  getNameStyleSpec,
+  getRoleSpec,
+  PlayerProfile,
+} from '../game/profileStats';
 import { HandItemKind, OwnedAttack, PlayerState, SeatId, TurnPhase } from '../game/types';
 import { AvatarEmblem } from './AvatarEmblem';
 
@@ -32,8 +39,26 @@ interface QuadrantBoardProps {
 }
 
 function SkillIcon({ kind, className = 'w-3.5 h-3.5' }: { kind: HandItemKind; className?: string }) {
-  if (kind === 'heal') return <HeartPulse className={`${className} text-emerald-600 shrink-0`} aria-hidden="true" />;
-  return <Sword className={`${className} text-rose-600 shrink-0`} aria-hidden="true" />;
+  if (kind === 'shield') {
+    return (
+      <span className="inline-flex items-center gap-0.5 text-sky-600 shrink-0" title="Shield Block">
+        <Shield className={className} aria-hidden="true" />
+      </span>
+    );
+  }
+  if (kind === 'heal') {
+    return (
+      <span className="inline-flex items-center gap-0.5 text-emerald-600 shrink-0" title="Potion + Shield">
+        <FlaskConical className={className} aria-hidden="true" />
+        <Shield className={className} aria-hidden="true" />
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-0.5 text-rose-600 shrink-0" title="Sword Attack">
+      <Sword className={className} aria-hidden="true" />
+    </span>
+  );
 }
 
 interface UpperVitalQuadrantProps {
@@ -70,6 +95,8 @@ const UpperVitalQuadrant: React.FC<UpperVitalQuadrantProps> = ({
   const barColor = isLeft ? 'bg-amber-500' : 'bg-rose-600';
   const streakBonus = player.streak >= 3 ? 2 : player.streak === 2 ? 1 : 0;
   const profileRank = profile ? getArenaRankFromRating(profile.rating) : null;
+  const roleSpec = profile ? getRoleSpec(profile.role) : null;
+  const nameStyleSpec = profile ? getNameStyleSpec(profile.nameStyle) : null;
 
   return (
     <section
@@ -82,15 +109,27 @@ const UpperVitalQuadrant: React.FC<UpperVitalQuadrantProps> = ({
         {/* LEFT SIDE: Player Name, Wins, Credits */}
         <div className="space-y-2.5 min-w-0">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <span className="font-mono text-xs font-bold text-slate-400">{quadLabel}</span>
               <span className="text-slate-300" aria-hidden="true">
                 ·
               </span>
               {profile && <AvatarEmblem avatarId={profile.avatarId} size="xs" />}
-              <h2 className="font-display text-lg sm:text-xl font-extrabold text-slate-900 truncate">
+              <h2
+                className={`font-display text-lg sm:text-xl font-extrabold truncate ${
+                  nameStyleSpec ? nameStyleSpec.lightClass : 'text-slate-900'
+                }`}
+              >
                 {player.name}
               </h2>
+              {roleSpec && roleSpec.id !== 'player' && (
+                <span
+                  title={roleSpec.powerSummary}
+                  className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold shrink-0 ${roleSpec.badgeLightClass}`}
+                >
+                  {roleSpec.shortTag}
+                </span>
+              )}
             </div>
             {profile && profileRank && (
               <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate tabular-nums">

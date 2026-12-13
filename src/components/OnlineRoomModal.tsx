@@ -10,13 +10,14 @@ import {
   LogIn,
   LogOut,
   PlusCircle,
+  RefreshCcw,
   UserCheck,
   Wifi,
   Wrench,
   X,
 } from 'lucide-react';
 import { GuestSessionState } from '../game/guestAuth';
-import { PlayerProfile } from '../game/profileStats';
+import { getNameStyleSpec, getRoleSpec, PlayerProfile } from '../game/profileStats';
 import { MatchConfig, SeatId } from '../game/types';
 import {
   formatGoogleAuthError,
@@ -25,9 +26,12 @@ import {
 } from '../services/profileService';
 import {
   createOnlineRoom,
+  fetchActiveRooms,
+  forceEndRoomAdmin,
   formatRoomServiceError,
   joinOnlineRoom,
   normalizeRoomCode,
+  OnlineRoomData,
 } from '../services/roomService';
 
 interface OnlineRoomModalProps {
@@ -71,7 +75,7 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
   onRoomEntered,
   onOpenCustomSetup,
 }) => {
-  const [tab, setTab] = useState<'create' | 'join'>(initialJoinCode ? 'join' : 'create');
+  const [tab, setTab] = useState<'create' | 'join' | 'active'>(initialJoinCode ? 'join' : 'create');
   const [displayName, setDisplayName] = useState(
     profile?.displayName ?? guestSession?.username ?? user?.displayName?.split(' ')[0] ?? '',
   );
@@ -80,6 +84,8 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
   const [guestBusy, setGuestBusy] = useState(false);
   const [error, setError] = useState('');
   const [copiedHelp, setCopiedHelp] = useState(false);
+  const [activeRoomsList, setActiveRoomsList] = useState<OnlineRoomData[]>([]);
+  const [loadingActive, setLoadingActive] = useState(false);
 
   useEffect(() => {
     const normalized = normalizeRoomCode(initialJoinCode);
@@ -100,6 +106,25 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
     }
   }, [displayName, guestSession?.username, profile?.displayName, user?.displayName]);
 
+  const loadActiveRooms = async () => {
+    setLoadingActive(true);
+    setError('');
+    try {
+      const list = await fetchActiveRooms();
+      setActiveRoomsList(list);
+    } catch (err) {
+      setError(formatRoomServiceError(err));
+    } finally {
+      setLoadingActive(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'active' && open) {
+      void loadActiveRooms();
+    }
+  }, [tab, open]);
+
   if (!open) return null;
 
   const isAuthenticated = Boolean(user || guestSession);
@@ -115,8 +140,29 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
     (user?.isAnonymous ? `Guest_${user.uid.slice(0, 4).toUpperCase()}` : 'Duelist')
   ).slice(0, 40);
 
+  const roleSpec = getRoleSpec(profile?.role);
+  const nameStyleSpec = getNameStyleSpec(profile?.nameStyle);
+  const canModerateRooms = isAdmin || roleSpec.canModerateRooms;
   const blockedByMaintenance = maintenanceMode && !isAdmin;
   const blockedFromPlaying = isBanned || blockedByMaintenance;
+
+  const handleCloseRoomAsStaff = async (code: string) => {
+    if (!canModerateRooms) return;
+    setError('');
+    setBusy(true);
+    try {
+      await forceEndRoomAdmin(
+        code,
+        'none',
+        `Room closed by ${roleSpec.label} ${effectiveName}.`,
+      );
+      setActiveRoomsList((prev) => prev.filter((r) => r.code !== code));
+    } catch (err) {
+      setError(formatRoomServiceError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleCreate = async () => {
     if (blockedFromPlaying) return;
@@ -139,6 +185,20 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
     setBusy(true);
     try {
       const res = await joinOnlineRoom(joinCode, effectiveName);
+      onRoomEntered(res.code, res.seat);
+    } catch (err) {
+      setError(formatRoomServiceError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleJoinSpecific = async (code: string) => {
+    if (blockedFromPlaying) return;
+    setError('');
+    setBusy(true);
+    try {
+      const res = await joinOnlineRoom(code, effectiveName);
       onRoomEntered(res.code, res.seat);
     } catch (err) {
       setError(formatRoomServiceError(err));
@@ -240,12 +300,22 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5">
-                  <span className="text-slate-700 truncate">
-                    Signed in as{' '}
-                    <strong className="text-slate-900">
-                      {isGuestAccount ? effectiveName : user?.displayName || effectiveName}
-                    </strong>{' '}
-                    <span className="font-mono text-[11px] text-slate-500">
+                  <span className="flex items-center gap-1.5 text-slate-700 truncate">
+                    <span className="truncate">
+                      Signed in as{' '}
+                      <strong className={nameStyleSpec.lightClass}>
+                        {isGuestAccount ? effectiveName : user?.displayName || effectiveName}
+                      </strong>
+                    </span>
+                    {roleSpec.id !== 'player' && (
+                      <span
+                        title={roleSpec.powerSummary}
+                        className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold shrink-0 ${roleSpec.badgeLightClass}`}
+                      >
+                        {roleSpec.shortTag}
+                      </span>
+                    )}
+                    <span className="font-mono text-[11px] text-slate-500 shrink-0">
                       ({isGuestAccount ? 'Guest · Firebase' : 'Google'})
                     </span>
                   </span>
@@ -307,14 +377,14 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
                 />
               </label>
 
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-slate-100 border border-slate-200">
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200">
                 <button
                   type="button"
                   onClick={() => {
                     setTab('create');
                     setError('');
                   }}
-                  className={`py-2 px-3 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                  className={`py-2 px-2 rounded-md text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer truncate ${
                     tab === 'create'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -328,13 +398,27 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
                     setTab('join');
                     setError('');
                   }}
-                  className={`py-2 px-3 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                  className={`py-2 px-2 rounded-md text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer truncate ${
                     tab === 'join'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Join by Code
+                  Join Code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('active');
+                    setError('');
+                  }}
+                  className={`py-2 px-2 rounded-md text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer truncate ${
+                    tab === 'active'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Active Rooms
                 </button>
               </div>
 
@@ -369,7 +453,7 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
                     {busy ? 'Creating Live Room...' : 'Generate 6-Character Room Code'}
                   </button>
                 </div>
-              ) : (
+              ) : tab === 'join' ? (
                 <form onSubmit={(e) => void handleJoin(e)} className="space-y-3">
                   <label className="block space-y-1.5">
                     <span className="text-xs font-semibold text-slate-600">
@@ -395,6 +479,85 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
                     {busy ? 'Connecting to Room...' : 'Join Online Match'}
                   </button>
                 </form>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-xs text-slate-600">
+                    <span className="font-semibold">Public &amp; Active Rooms</span>
+                    <button
+                      type="button"
+                      onClick={() => void loadActiveRooms()}
+                      disabled={loadingActive}
+                      className="inline-flex items-center gap-1 text-amber-700 hover:text-amber-800 font-semibold cursor-pointer"
+                    >
+                      <RefreshCcw className={`w-3.5 h-3.5 ${loadingActive ? 'animate-spin' : ''}`} />
+                      Refresh
+                    </button>
+                  </div>
+
+                  <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+                    {loadingActive ? (
+                      <div className="py-8 text-center text-xs text-slate-500">Loading active rooms...</div>
+                    ) : activeRoomsList.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-200 p-4">
+                        No active or waiting rooms found. Create a room to start hosting!
+                      </div>
+                    ) : (
+                      activeRoomsList.map((room) => {
+                        const isWaiting = room.status === 'waiting';
+                        const isFull = !isWaiting && Boolean(room.guestUid);
+                        return (
+                          <div
+                            key={room.code}
+                            className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="space-y-1 truncate">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-bold text-slate-900 tracking-wider">
+                                  {room.code}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    isWaiting
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {isWaiting ? 'Waiting for P2' : 'In Progress'}
+                                </span>
+                              </div>
+                              <div className="text-slate-600 truncate">
+                                Host: <strong className="text-slate-900">{room.hostName || 'Player 1'}</strong>
+                                {room.guestName ? ` vs ${room.guestName}` : ''}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {canModerateRooms && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleCloseRoomAsStaff(room.code)}
+                                  title="Close stuck room as Moderator/Operator"
+                                  className="px-2.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold transition-colors cursor-pointer"
+                                >
+                                  Close
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busy || blockedFromPlaying || isFull}
+                                onClick={() => void handleJoinSpecific(room.code)}
+                                className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold transition-colors cursor-pointer disabled:cursor-not-allowed"
+                              >
+                                {isFull ? 'Full' : 'Join'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
               )}
             </>
           )}

@@ -30,11 +30,12 @@ export function estimateAttackPower(
   }
   if (lv.pairBonus) expectedDamage += lv.pairBonus * 0.17;
 
-  const urgency = selfHpRatio < 0.45 ? 1.45 : 0.85;
+  const urgency = selfHpRatio < 0.45 ? 1.5 : selfHpRatio < 0.75 ? 1.1 : 0.45;
   const healValue = ((lv.healFlat ?? 0) + (lv.lifestealHalf ? expectedDamage * 0.45 : 0)) * urgency;
+  const defenseAdjust = spec.handKind === 'shield' ? 0.92 : spec.handKind === 'heal' ? 0.88 : 1.0;
   const econValue = lv.creditOnHigh ? 1.1 : 0;
 
-  return expectedDamage + healValue + econValue;
+  return expectedDamage * defenseAdjust + healValue + econValue;
 }
 
 export function chooseAiShopMove(
@@ -141,9 +142,17 @@ export function chooseAiAttack(state: GameState, seat: SeatId = 'p2'): string {
     const lv = spec.levels[atk.level - 1];
     let score = estimateAttackPower(atk.code, atk.level, hpRatio);
 
-    const guaranteedDmg = lv.diceCount + lv.flatBonus;
-    if (guaranteedDmg >= opp.hp) {
-      score += 100;
+    if (spec.handKind === 'sword') {
+      const guaranteedDmg = lv.diceCount + lv.flatBonus;
+      if (guaranteedDmg >= opp.hp) {
+        score += 100;
+      }
+      if (opp.hp <= 10) {
+        score += 2.5;
+      }
+    } else if (spec.handKind === 'heal' && ai.hp >= ai.maxHp) {
+      // Avoid wasting pure heal bonus if already at 100% HP
+      score -= 3.5;
     }
 
     if (score > bestScore) {
@@ -238,8 +247,8 @@ export function getCoachAdvice(state: GameState): CoachAdvice {
 
   return {
     phaseTitle: `Choose 1 Active Skill · ${mod.name}`,
-    doTip: `Select ${bestOwned.code} ${spec.name} (${lvSpec.formulaLabel}) in Q3 and click "Clash!". Beat ${enemy.name}'s roll by 2+ to deal damage!`,
-    dontTip: 'Ties (2 vs 2) and 1-point margins (2 vs 3) deal NO damage—push for 2+ margin to build your Clash Streak!',
+    doTip: `Select ${bestOwned.code} ${spec.name} (${lvSpec.formulaLabel}) in Q3 and click "Clash!". Swords need Diff 2+ vs Swords, while Shield & Potion + Shield block attacks up to your roll!`,
+    dontTip: 'If an Attack exceeds a Shield roll, the Sword breaks through the Shield and hits for the difference!',
     highlightCode: bestOwned.code,
   };
 }

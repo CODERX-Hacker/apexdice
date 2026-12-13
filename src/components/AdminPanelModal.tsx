@@ -8,6 +8,8 @@ import {
   Copy,
   Crown,
   ExternalLink,
+  KeyRound,
+  Lock,
   LogIn,
   LogOut,
   RefreshCw,
@@ -23,13 +25,23 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
+import { verifyAdminGateCredentials } from '../game/adminGate';
 import {
   ADMIN_EMAIL,
   ArenaGlobalConfig,
   AVATAR_OPTIONS,
   AvatarId,
+  buildMaxedProfileStats,
+  CHARM_CATALOG,
   formatKdRatio,
+  GAME_ROLES,
+  GameRole,
+  getNameStyleSpec,
+  getRoleSpec,
   isFirebaseAdminUser,
+  isOwnerChampProfile,
+  NAME_STYLE_OPTIONS,
+  NameStyleId,
   PlayerProfile,
   sanitizeArenaGlobalConfig,
   TITLE_TAGS,
@@ -37,6 +49,7 @@ import {
 import {
   deletePlayerProfileAdmin,
   fetchAllFirebaseProfilesAdmin,
+  fetchPublicFirebaseProfiles,
   getFirebaseAuthConsoleUrl,
   saveArenaGlobalConfig,
   updatePlayerProfileAdmin,
@@ -64,7 +77,7 @@ interface AdminPanelModalProps {
 }
 
 type AdminTab = 'players' | 'rooms' | 'settings';
-type AccountFilter = 'all' | 'google' | 'guest' | 'banned';
+type AccountFilter = 'all' | 'google' | 'guest' | 'staff' | 'banned';
 
 function formatLastSeen(lastSeenMs?: number): string {
   if (!lastSeenMs || lastSeenMs <= 0) return 'Offline';
@@ -107,7 +120,15 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   const [draftConfig, setDraftConfig] = useState<ArenaGlobalConfig>(globalConfig);
 
-  const authorized = isFirebaseAdminUser(user);
+  // In-memory Admin ID & Password gate (never persisted to localStorage/sessionStorage)
+  const [gateUnlocked, setGateUnlocked] = useState(false);
+  const [adminIdInput, setAdminIdInput] = useState('');
+  const [adminPasswordInput, setAdminPasswordInput] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState('');
+
+  const hasCloudAdmin = isFirebaseAdminUser(user);
+  const authorized = gateUnlocked;
   const resolvedAdminEmail =
     user?.email ||
     user?.providerData?.find((p) => p.providerId === 'google.com')?.email ||
@@ -121,23 +142,62 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     setDraftConfig(globalConfig);
   }, [globalConfig]);
 
+  const handleAdminGateLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+    setLoginBusy(true);
+    try {
+      const ok = await verifyAdminGateCredentials(adminIdInput, adminPasswordInput);
+      if (!ok) {
+        setLoginError('Invalid Admin ID or Password. Please try again.');
+        return;
+      }
+      setGateUnlocked(true);
+      setAdminPasswordInput('');
+      setNotice(
+        hasCloudAdmin
+          ? 'Admin panel unlocked with full Firebase Cloud Admin access.'
+          : 'Admin panel unlocked. Sign in with the Admin Google account below to publish cloud-wide database changes.',
+      );
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleLockPanel = () => {
+    setGateUnlocked(false);
+    setAdminIdInput('');
+    setAdminPasswordInput('');
+    setLoginError('');
+    setNotice('');
+    setError('');
+    setSelectedUid(null);
+    setDraftProfile(null);
+  };
+
   const loadAdminData = useCallback(async () => {
     if (!authorized) return;
     setLoading(true);
     setError('');
     try {
-      const [fetchedPlayers, fetchedRooms] = await Promise.all([
-        fetchAllFirebaseProfilesAdmin(),
-        fetchAllRoomsAdmin(),
-      ]);
-      setPlayers(fetchedPlayers);
-      setRooms(fetchedRooms);
+      if (hasCloudAdmin) {
+        const [fetchedPlayers, fetchedRooms] = await Promise.all([
+          fetchAllFirebaseProfilesAdmin(),
+          fetchAllRoomsAdmin(),
+        ]);
+        setPlayers(fetchedPlayers);
+        setRooms(fetchedRooms);
+      } else {
+        const publicPlayers = await fetchPublicFirebaseProfiles();
+        setPlayers(publicPlayers);
+        setRooms([]);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load Firebase admin records.');
     } finally {
       setLoading(false);
     }
-  }, [authorized]);
+  }, [authorized, hasCloudAdmin]);
 
   useEffect(() => {
     if (open && authorized) {
@@ -156,14 +216,18 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const filteredPlayers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return players.filter((p) => {
+      const roleSpec = getRoleSpec(p.role);
       if (filter === 'google' && p.accountType !== 'google') return false;
       if (filter === 'guest' && p.accountType !== 'guest') return false;
+      if (filter === 'staff' && roleSpec.id === 'player') return false;
       if (filter === 'banned' && !p.isBanned) return false;
       if (!q) return true;
       return (
         p.displayName.toLowerCase().includes(q) ||
         p.uid.toLowerCase().includes(q) ||
-        p.titleTag.toLowerCase().includes(q)
+        p.titleTag.toLowerCase().includes(q) ||
+        roleSpec.label.toLowerCase().includes(q) ||
+        roleSpec.id.toLowerCase().includes(q)
       );
     });
   }, [filter, players, search]);
@@ -172,9 +236,10 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     const total = players.length;
     const google = players.filter((p) => p.accountType === 'google').length;
     const guest = players.filter((p) => p.accountType === 'guest').length;
+    const staff = players.filter((p) => getRoleSpec(p.role).id !== 'player').length;
     const banned = players.filter((p) => p.isBanned).length;
     const live = players.filter((p) => p.lastSeenMs && Date.now() - p.lastSeenMs < 180_000).length;
-    return { total, google, guest, banned, live };
+    return { total, google, guest, staff, banned, live };
   }, [players]);
 
   const handleSavePlayer = async (e: React.FormEvent) => {
@@ -218,6 +283,33 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       coinTossWins: 0,
       coinTossTotal: 0,
       unlockedBadges: [],
+      unlockedCharms: [],
+      equippedCharmId: null,
+    });
+  };
+
+  const handleMaxOutPlayer = () => {
+    if (!draftProfile) return;
+    setDraftProfile(
+      buildMaxedProfileStats(draftProfile, draftProfile.displayName, {
+        asAdminOwner: draftProfile.role === 'admin' || isOwnerChampProfile(draftProfile),
+      }),
+    );
+  };
+
+  const toggleDraftCharm = (charmId: string) => {
+    if (!draftProfile) return;
+    const current = draftProfile.unlockedCharms ?? [];
+    const has = current.includes(charmId);
+    const nextCharms = has ? current.filter((id) => id !== charmId) : [...current, charmId];
+    const nextEquipped =
+      draftProfile.equippedCharmId && nextCharms.includes(draftProfile.equippedCharmId)
+        ? draftProfile.equippedCharmId
+        : nextCharms[0] ?? null;
+    setDraftProfile({
+      ...draftProfile,
+      unlockedCharms: nextCharms,
+      equippedCharmId: nextEquipped,
     });
   };
 
@@ -280,13 +372,19 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     setError('');
     setNotice('');
     try {
-      const saved = await saveArenaGlobalConfig(
-        sanitizeArenaGlobalConfig(draftConfig),
-        resolvedAdminEmail,
-      );
-      setDraftConfig(saved);
-      onGlobalConfigUpdated(saved);
-      setNotice('Global arena settings saved & published to all players.');
+      const clean = sanitizeArenaGlobalConfig(draftConfig);
+      if (hasCloudAdmin) {
+        const saved = await saveArenaGlobalConfig(clean, resolvedAdminEmail);
+        setDraftConfig(saved);
+        onGlobalConfigUpdated(saved);
+        setNotice('Global arena settings saved & published to all players.');
+      } else {
+        setDraftConfig(clean);
+        onGlobalConfigUpdated(clean);
+        setNotice(
+          'Settings applied to this session. Connect Admin Google above to publish changes globally on Firebase.',
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save global settings.');
     } finally {
@@ -304,7 +402,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       data-testid="admin-panel-modal"
       className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
     >
-      <div className="w-full max-w-5xl rounded-2xl bg-white border-2 border-slate-300 shadow-2xl overflow-hidden text-slate-900 my-auto max-h-[92vh] flex flex-col">
+      <div className="w-full max-w-5xl rounded-2xl bg-white border-2 border-slate-300 shadow-2xl overflow-hidden text-slate-900 my-auto max-h-[92vh] flex flex-col animate-modal-pop">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 bg-slate-900 text-white border-b border-slate-800 shrink-0">
           <div className="flex items-center gap-2.5">
@@ -320,15 +418,27 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void loadAdminData()}
-              disabled={loading || !authorized}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
-            </button>
+            {authorized && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void loadAdminData()}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLockPanel}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/70 text-xs font-semibold text-amber-300 cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  Lock
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -342,123 +452,79 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
         {!authorized ? (
           <div className="p-6 sm:p-8 space-y-5 overflow-y-auto">
-            <div className="max-w-lg mx-auto text-center space-y-3">
+            <div className="max-w-md mx-auto text-center space-y-3">
               <div className="w-12 h-12 rounded-2xl bg-slate-900 text-amber-400 flex items-center justify-center mx-auto shadow-sm">
-                <Shield className="w-6 h-6" aria-hidden="true" />
+                <KeyRound className="w-6 h-6" aria-hidden="true" />
               </div>
               <h3 className="font-display text-xl font-bold text-slate-900">
-                Arena Administrator Sign-In
+                Administrator Verification
               </h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Sign in with the verified Arena Administrator Google account (
-                <span className="font-mono font-semibold text-slate-900">{ADMIN_EMAIL}</span>) to
-                view and manage all Firebase Google &amp; Guest players, live rooms, and global
-                arena rules.
+                Enter your Admin ID and Password to unlock the DiceFight Control Panel.
               </p>
             </div>
 
-            <div className="max-w-lg mx-auto rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-slate-500 font-semibold uppercase tracking-wide">
-                  Current Session
-                </span>
-                <span className="font-mono font-bold text-slate-800">
-                  {!user
-                    ? 'Not signed in'
-                    : user.isAnonymous
-                    ? 'Anonymous Guest'
-                    : user.email || 'Signed in'}
-                </span>
-              </div>
+            <form
+              onSubmit={(e) => void handleAdminGateLogin(e)}
+              data-testid="admin-login-form"
+              className="max-w-md mx-auto rounded-xl bg-slate-50 border border-slate-200 p-5 space-y-4"
+            >
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-semibold text-slate-700">Admin ID</span>
+                <input
+                  type="text"
+                  data-testid="admin-id-input"
+                  autoComplete="username"
+                  maxLength={64}
+                  required
+                  value={adminIdInput}
+                  onChange={(e) => {
+                    setAdminIdInput(e.target.value);
+                    if (loginError) setLoginError('');
+                  }}
+                  placeholder="Enter admin ID"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-amber-500"
+                />
+              </label>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                {onAdminGoogleSignIn && (
-                  <button
-                    type="button"
-                    disabled={authBusy}
-                    data-testid="admin-google-signin-btn"
-                    onClick={() => {
-                      onDismissAuthError?.();
-                      void onAdminGoogleSignIn();
-                    }}
-                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-200 disabled:text-slate-500 text-slate-950 font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    {authBusy ? 'Signing in...' : 'Sign in with Admin Google'}
-                  </button>
-                )}
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-semibold text-slate-700">Password</span>
+                <input
+                  type="password"
+                  data-testid="admin-password-input"
+                  autoComplete="current-password"
+                  maxLength={64}
+                  required
+                  value={adminPasswordInput}
+                  onChange={(e) => {
+                    setAdminPasswordInput(e.target.value);
+                    if (loginError) setLoginError('');
+                  }}
+                  placeholder="Enter password"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-amber-500"
+                />
+              </label>
 
-                {user && onSignOut && (
-                  <button
-                    type="button"
-                    disabled={authBusy}
-                    onClick={() => {
-                      onDismissAuthError?.();
-                      void onSignOut();
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                    Sign Out
-                  </button>
-                )}
-              </div>
-
-              {authError && (
+              {loginError && (
                 <div
                   role="alert"
-                  data-testid="admin-auth-error"
-                  className="rounded-xl bg-rose-50 border border-rose-300 p-3 text-xs text-rose-900 space-y-2"
+                  data-testid="admin-login-error"
+                  className="rounded-lg bg-rose-50 border border-rose-300 px-3 py-2 text-xs font-medium text-rose-800"
                 >
-                  <p className="leading-relaxed font-medium">{authError}</p>
-                  {currentHost && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <code className="px-2 py-1 rounded bg-white border border-rose-200 font-mono text-[11px] text-slate-900">
-                        {currentHost}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(currentHost);
-                          setCopiedHost(true);
-                          window.setTimeout(() => setCopiedHost(false), 1800);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white hover:bg-rose-100 border border-rose-200 text-rose-900 font-semibold cursor-pointer"
-                      >
-                        {copiedHost ? (
-                          <>
-                            <Check className="w-3 h-3 text-emerald-600" />
-                            Copied Domain
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" />
-                            Copy Hostname
-                          </>
-                        )}
-                      </button>
-                      <a
-                        href={getFirebaseAuthConsoleUrl()}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-bold text-amber-800 hover:text-amber-700 underline underline-offset-2"
-                      >
-                        Add in Firebase Authorized Domains
-                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                      </a>
-                    </div>
-                  )}
+                  {loginError}
                 </div>
               )}
 
-              {currentHost && !authError && currentHost !== 'localhost' && (
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Hosting on <span className="font-mono font-semibold text-slate-700">{currentHost}</span>?
-                  Make sure this hostname is listed under Firebase Console → Authentication →
-                  Settings → Authorized domains so Google Sign-In completes.
-                </p>
-              )}
-            </div>
+              <button
+                type="submit"
+                disabled={loginBusy}
+                data-testid="admin-login-submit"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-amber-400 font-bold text-sm transition-colors cursor-pointer"
+              >
+                <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+                {loginBusy ? 'Verifying...' : 'Unlock Admin Panel'}
+              </button>
+            </form>
           </div>
         ) : (
           <>
@@ -526,6 +592,101 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
             {/* Body */}
             <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {!hasCloudAdmin && (
+                <div className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-xs text-amber-950 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="font-bold">
+                        Session Mode Active · Connect Admin Google for Cloud Writes
+                      </div>
+                      <p className="text-amber-900/90">
+                        You can view public Firebase players and apply Global Config locally right
+                        now. Sign in with{' '}
+                        <span className="font-mono font-semibold">{ADMIN_EMAIL}</span> to edit or
+                        ban players, manage live rooms, and publish settings to all devices.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {onAdminGoogleSignIn && (
+                        <button
+                          type="button"
+                          disabled={authBusy}
+                          data-testid="admin-google-signin-btn"
+                          onClick={() => {
+                            onDismissAuthError?.();
+                            void onAdminGoogleSignIn();
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer whitespace-nowrap"
+                        >
+                          <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                          {authBusy ? 'Signing in...' : 'Connect Admin Google'}
+                        </button>
+                      )}
+                      {user && onSignOut && (
+                        <button
+                          type="button"
+                          disabled={authBusy}
+                          onClick={() => {
+                            onDismissAuthError?.();
+                            void onSignOut();
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-amber-300 text-slate-700 font-semibold text-xs cursor-pointer"
+                        >
+                          <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                          Sign Out
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {authError && (
+                    <div
+                      role="alert"
+                      data-testid="admin-auth-error"
+                      className="rounded-lg bg-rose-50 border border-rose-300 p-2.5 text-rose-900 space-y-1.5"
+                    >
+                      <p className="font-medium">{authError}</p>
+                      {currentHost && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <code className="px-2 py-0.5 rounded bg-white border border-rose-200 font-mono text-[11px] text-slate-900">
+                            {currentHost}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(currentHost);
+                              setCopiedHost(true);
+                              window.setTimeout(() => setCopiedHost(false), 1800);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white hover:bg-rose-100 border border-rose-200 text-rose-900 font-semibold cursor-pointer"
+                          >
+                            {copiedHost ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600" />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                Copy Hostname
+                              </>
+                            )}
+                          </button>
+                          <a
+                            href={getFirebaseAuthConsoleUrl()}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-bold text-amber-800 hover:text-amber-700 underline underline-offset-2"
+                          >
+                            Firebase Authorized Domains
+                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {notice && (
                 <div className="rounded-lg bg-emerald-50 border border-emerald-300 px-3.5 py-2 text-xs font-medium text-emerald-800 flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5">
@@ -564,7 +725,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         />
                       </div>
                       <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-semibold">
-                        {(['all', 'google', 'guest', 'banned'] as AccountFilter[]).map((f) => (
+                        {(['all', 'google', 'guest', 'staff', 'banned'] as AccountFilter[]).map((f) => (
                           <button
                             key={f}
                             type="button"
@@ -594,6 +755,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         filteredPlayers.map((p) => {
                           const isSelected = selectedUid === p.uid;
                           const seenLabel = formatLastSeen(p.lastSeenMs);
+                          const roleSpec = getRoleSpec(p.role);
+                          const nameStyle = getNameStyleSpec(p.nameStyle);
                           return (
                             <div
                               key={p.uid}
@@ -609,8 +772,14 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                                 <AvatarEmblem avatarId={p.avatarId} size="sm" variant="light" />
                                 <div className="min-w-0">
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="font-display font-bold text-sm text-slate-900 truncate">
+                                    <span className={`font-display font-bold text-sm truncate ${nameStyle.lightClass}`}>
                                       {p.displayName}
+                                    </span>
+                                    <span
+                                      title={roleSpec.powerSummary}
+                                      className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold ${roleSpec.badgeLightClass}`}
+                                    >
+                                      {roleSpec.shortTag}
                                     </span>
                                     <span
                                       className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
@@ -678,12 +847,28 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         className="rounded-xl border-2 border-slate-300 bg-slate-50 p-4 space-y-3"
                       >
                         <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                          <div>
-                            <div className="font-display font-bold text-sm text-slate-900">
-                              Controlling: {draftProfile.displayName}
-                            </div>
-                            <div className="font-mono text-[10px] text-slate-500">
-                              UID: {draftProfile.uid}
+                          <div className="flex items-center gap-2 min-w-0">
+                            <AvatarEmblem avatarId={draftProfile.avatarId} size="sm" variant="light" />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`font-display font-bold text-sm truncate ${
+                                    getNameStyleSpec(draftProfile.nameStyle).lightClass
+                                  }`}
+                                >
+                                  {draftProfile.displayName}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold ${
+                                    getRoleSpec(draftProfile.role).badgeLightClass
+                                  }`}
+                                >
+                                  {getRoleSpec(draftProfile.role).shortTag}
+                                </span>
+                              </div>
+                              <div className="font-mono text-[10px] text-slate-500 truncate">
+                                UID: {draftProfile.uid}
+                              </div>
                             </div>
                           </div>
                           <button
@@ -692,7 +877,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                               setSelectedUid(null);
                               setDraftProfile(null);
                             }}
-                            className="text-xs text-slate-500 hover:text-slate-900 font-semibold cursor-pointer"
+                            className="text-xs text-slate-500 hover:text-slate-900 font-semibold cursor-pointer shrink-0"
                           >
                             Close
                           </button>
@@ -713,17 +898,62 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           </label>
 
                           <label className="space-y-1">
-                            <span className="font-semibold text-slate-600">Title Tag</span>
-                            <select
+                            <span className="font-semibold text-slate-600">Custom Title Tag</span>
+                            <input
+                              type="text"
+                              list="admin-title-presets"
+                              maxLength={40}
                               value={draftProfile.titleTag}
                               onChange={(e) =>
                                 setDraftProfile({ ...draftProfile, titleTag: e.target.value })
                               }
+                              placeholder="Custom title..."
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                            />
+                            <datalist id="admin-title-presets">
+                              {TITLE_TAGS.map((t) => (
+                                <option key={t} value={t} />
+                              ))}
+                            </datalist>
+                          </label>
+
+                          <label className="space-y-1">
+                            <span className="font-semibold text-slate-600">Game Role</span>
+                            <select
+                              data-testid="admin-role-select"
+                              value={draftProfile.role ?? 'player'}
+                              onChange={(e) =>
+                                setDraftProfile({
+                                  ...draftProfile,
+                                  role: e.target.value as GameRole,
+                                })
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
+                            >
+                              {GAME_ROLES.map((r) => (
+                                <option key={r.id} value={r.id}>
+                                  {r.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="space-y-1">
+                            <span className="font-semibold text-slate-600">Name Style</span>
+                            <select
+                              data-testid="admin-name-style-select"
+                              value={draftProfile.nameStyle ?? 'default'}
+                              onChange={(e) =>
+                                setDraftProfile({
+                                  ...draftProfile,
+                                  nameStyle: e.target.value as NameStyleId,
+                                })
+                              }
                               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
                             >
-                              {TITLE_TAGS.map((t) => (
-                                <option key={t} value={t}>
-                                  {t}
+                              {NAME_STYLE_OPTIONS.map((ns) => (
+                                <option key={ns.id} value={ns.id}>
+                                  {ns.label}
                                 </option>
                               ))}
                             </select>
@@ -732,6 +962,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           <label className="space-y-1">
                             <span className="font-semibold text-slate-600">Emblem</span>
                             <select
+                              data-testid="admin-emblem-select"
                               value={draftProfile.avatarId}
                               onChange={(e) =>
                                 setDraftProfile({
@@ -765,6 +996,14 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
                             />
                           </label>
+                        </div>
+
+                        <div
+                          data-testid="admin-role-power-preview"
+                          className="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-[11px] font-mono text-slate-700"
+                        >
+                          <strong className="text-slate-900">Role Power:</strong>{' '}
+                          {getRoleSpec(draftProfile.role).powerSummary}
                         </div>
 
                         <div className="grid grid-cols-4 gap-2 text-xs">
@@ -887,6 +1126,32 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           />
                         </label>
 
+                        <div className="space-y-1.5 text-xs">
+                          <span className="font-semibold text-slate-600">
+                            Unlocked Charms ({draftProfile.unlockedCharms?.length ?? 0}/{CHARM_CATALOG.length})
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {CHARM_CATALOG.map((charm) => {
+                              const unlocked = (draftProfile.unlockedCharms ?? []).includes(charm.id);
+                              return (
+                                <button
+                                  key={charm.id}
+                                  type="button"
+                                  onClick={() => toggleDraftCharm(charm.id)}
+                                  className={`px-2 py-1 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+                                    unlocked
+                                      ? 'bg-amber-100 border-amber-400 text-amber-900'
+                                      : 'bg-white border-slate-300 text-slate-500 hover:text-slate-800'
+                                  }`}
+                                >
+                                  {unlocked ? '✓ ' : '+ '}
+                                  {charm.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <button
                             type="submit"
@@ -895,6 +1160,15 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           >
                             <Save className="w-3.5 h-3.5" />
                             {saving ? 'Saving...' : 'Save Changes'}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="admin-max-out-btn"
+                            onClick={handleMaxOutPlayer}
+                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-xs font-bold text-amber-900 cursor-pointer"
+                          >
+                            <Crown className="w-3.5 h-3.5" />
+                            Max Out
                           </button>
                           <button
                             type="button"
@@ -1078,6 +1352,67 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         }
                       />
                       Allow Firebase Cloud Guest Sign-In
+                    </label>
+                    <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        data-testid="admin-charms-enabled-checkbox"
+                        checked={draftConfig.charmsEnabled}
+                        onChange={(e) =>
+                          setDraftConfig({
+                            ...draftConfig,
+                            charmsEnabled: e.target.checked,
+                          })
+                        }
+                      />
+                      Enable Profile Charms &amp; Match Drops
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <label className="space-y-1">
+                      <span className="font-semibold text-slate-700">
+                        Charm Win Drop Rate % (0–100)
+                      </span>
+                      <input
+                        type="number"
+                        data-testid="admin-charm-drop-input"
+                        min={0}
+                        max={100}
+                        value={draftConfig.charmDropRatePct}
+                        onChange={(e) =>
+                          setDraftConfig({
+                            ...draftConfig,
+                            charmDropRatePct: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                          })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                      />
+                      <span className="block text-[11px] text-slate-500">
+                        Chance to drop an unowned Charm after winning a match
+                      </span>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold text-slate-700">
+                        Strong Move Rarity Bias % (0–100)
+                      </span>
+                      <input
+                        type="number"
+                        data-testid="admin-rarity-bias-input"
+                        min={0}
+                        max={100}
+                        value={draftConfig.strongMoveRarityBias}
+                        onChange={(e) =>
+                          setDraftConfig({
+                            ...draftConfig,
+                            strongMoveRarityBias: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                          })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                      />
+                      <span className="block text-[11px] text-slate-500">
+                        Higher = Tier 3–4 moves rarer in Shop (0 = uniform)
+                      </span>
                     </label>
                   </div>
 

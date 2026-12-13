@@ -24,9 +24,14 @@ const BG_MAP: Record<AvatarId, string> = {
   phoenix: 'bg-amber-600/15 border-amber-600/40 text-amber-700',
   titan: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600',
   wolf: 'bg-slate-600/15 border-slate-500/40 text-slate-700',
+  cyber: 'bg-cyan-500/15 border-cyan-500/45 text-cyan-600',
+  sovereign:
+    'bg-gradient-to-br from-slate-950 via-rose-950 to-amber-950 border-amber-400 text-amber-300 shadow-sm shadow-amber-500/30',
 };
 
 const DARK_BG_CLASS = 'bg-[#18332E] border-amber-400/45 text-amber-300';
+const SOVEREIGN_DARK_BG_CLASS =
+  'bg-gradient-to-br from-slate-950 via-rose-950 to-amber-950 border-amber-400 text-amber-300 shadow-md shadow-amber-500/35';
 
 export const AvatarEmblem: React.FC<AvatarEmblemProps> = ({
   avatarId,
@@ -34,13 +39,21 @@ export const AvatarEmblem: React.FC<AvatarEmblemProps> = ({
   variant = 'light',
   className = '',
 }) => {
-  const paletteClass = variant === 'dark' ? DARK_BG_CLASS : BG_MAP[avatarId];
+  const paletteClass =
+    avatarId === 'sovereign'
+      ? variant === 'dark'
+        ? SOVEREIGN_DARK_BG_CLASS
+        : BG_MAP.sovereign
+      : variant === 'dark'
+      ? DARK_BG_CLASS
+      : BG_MAP[avatarId] ?? BG_MAP.dice;
+
   return (
     <div
       className={`inline-flex items-center justify-center rounded-xl border shrink-0 ${SIZE_MAP[size]} ${paletteClass} ${className}`}
       aria-hidden="true"
     >
-      <svg viewBox="0 0 32 32" className="w-[68%] h-[68%]" fill="none">
+      <svg viewBox="0 0 32 32" className="w-[70%] h-[70%]" fill="none">
         {avatarId === 'crown' && (
           <path
             d="M4 23L6.5 10L12.5 16L16 8L19.5 16L25.5 10L28 23H4ZM6 26H26"
@@ -122,6 +135,56 @@ export const AvatarEmblem: React.FC<AvatarEmblemProps> = ({
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+        )}
+        {avatarId === 'cyber' && (
+          <>
+            <path
+              d="M5 12L10 7H22L27 12V20L21 26H11L5 20V12Z"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinejoin="round"
+            />
+            <rect
+              x="8.5"
+              y="12.5"
+              width="15"
+              height="5"
+              rx="1.8"
+              fill="currentColor"
+              fillOpacity="0.22"
+              stroke="currentColor"
+              strokeWidth="1.9"
+            />
+            <path d="M12 21H20" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+          </>
+        )}
+        {avatarId === 'sovereign' && (
+          <>
+            {/* Admin Exclusive Imperial Sovereign Trident & Crowned Star Crest */}
+            <polygon
+              points="16,2.5 27.5,9 27.5,23 16,29.5 4.5,23 4.5,9"
+              fill="#F59E0B"
+              fillOpacity="0.16"
+              stroke="#FBBF24"
+              strokeWidth="1.9"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M16 6.5V25M10 10.5C10 14.5 12.2 16.2 16 16.2C19.8 16.2 22 14.5 22 10.5M10 10.5L8.2 12.5M22 10.5L23.8 12.5"
+              stroke="#FDE68A"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M16 4.5L18.2 8.2H13.8L16 4.5Z"
+              fill="#FB7185"
+              stroke="#FDE68A"
+              strokeWidth="1.2"
+              strokeLinejoin="round"
+            />
+            <circle cx="16" cy="21.5" r="2.1" fill="#FB7185" stroke="#FDE68A" strokeWidth="1.2" />
+          </>
         )}
       </svg>
     </div>

@@ -12,6 +12,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { getActiveActorIdentity, getActiveGuestSession } from './profileService';
@@ -31,6 +32,7 @@ import {
   DiceRollOutcome,
   GameState,
   HandClashSnapshot,
+  HandItemKind,
   HandLoadout,
   MatchConfig,
   OwnedAttack,
@@ -263,7 +265,7 @@ function toLastClashPayload(clash: ClashOutcome | null): Record<string, unknown>
     p1ShieldGained: 0,
     p1MitigationPct: 0,
     p1HpLost: Math.max(0, Math.min(250, Math.round(clash.p1Hands.hpLost))),
-    p1ShieldBlocked: 0,
+    p1ShieldBlocked: Math.max(0, Math.min(250, Math.round(clash.p1Hands.shieldBlockedAmount ?? 0))),
     p2Code: clash.p2Roll.attackCode.slice(0, 10),
     p2Name: clash.p2Roll.attackName.slice(0, 60),
     p2Level: clash.p2Roll.level,
@@ -278,12 +280,14 @@ function toLastClashPayload(clash: ClashOutcome | null): Record<string, unknown>
     p2ShieldGained: 0,
     p2MitigationPct: 0,
     p2HpLost: Math.max(0, Math.min(250, Math.round(clash.p2Hands.hpLost))),
-    p2ShieldBlocked: 0,
+    p2ShieldBlocked: Math.max(0, Math.min(250, Math.round(clash.p2Hands.shieldBlockedAmount ?? 0))),
     difference: Math.max(0, Math.min(500, Math.round(clash.difference))),
     winnerSeat: clash.winnerSeat,
     isSwordTie: Boolean(clash.isSwordTie),
+    shieldOutcome: clash.shieldOutcome ?? 'none',
+    shieldDefenderSeat: clash.shieldDefenderSeat ?? 'none',
     damageDealt: Math.max(0, Math.min(500, Math.round(clash.damageDealt))),
-    shieldBlocked: 0,
+    shieldBlocked: Math.max(0, Math.min(500, Math.round(clash.damageBlocked ?? 0))),
     summary: clash.summary.slice(0, 300),
   };
 }
@@ -293,21 +297,24 @@ function reconstructHandSnapshot(
   rightCode: string,
   diceValue: number,
   healedAmount: number,
+  shieldBlockedAmount: number,
   hpLost: number,
 ): HandClashSnapshot {
-  const leftKind = getAttackSpec(leftCode).handKind;
-  const rightKind = getAttackSpec(rightCode).handKind;
-  const kinds = [leftKind, rightKind];
+  const kind = getAttackSpec(leftCode).handKind;
+  const leftKind: HandItemKind = kind === 'heal' ? 'heal' : kind === 'shield' ? 'shield' : 'sword';
+  const rightKind: HandItemKind = kind === 'sword' ? 'sword' : 'shield';
   return {
     leftCode,
     rightCode,
     leftKind,
     rightKind,
-    swordCount: kinds.filter((k) => k === 'sword').length,
-    healCount: kinds.filter((k) => k === 'heal').length,
+    swordCount: kind === 'sword' ? 1 : 0,
+    shieldCount: kind === 'shield' || kind === 'heal' ? 1 : 0,
+    healCount: kind === 'heal' ? 1 : 0,
     stanceLabel: getHandStanceLabel(leftKind, rightKind),
     diceValue,
     healedAmount,
+    shieldBlockedAmount,
     damageTakenTotal: hpLost,
     hpLost,
   };
@@ -395,6 +402,7 @@ export function roomToGameState(room: OnlineRoomData, previous?: GameState | nul
         p1Right,
         Number(lc.p1DiceValue ?? lc.p1RawDamage ?? 0),
         Number(lc.p1Healed ?? 0),
+        Number(lc.p1ShieldBlocked ?? 0),
         Number(lc.p1HpLost ?? 0),
       ),
       p2Hands: reconstructHandSnapshot(
@@ -402,12 +410,19 @@ export function roomToGameState(room: OnlineRoomData, previous?: GameState | nul
         p2Right,
         Number(lc.p2DiceValue ?? lc.p2RawDamage ?? 0),
         Number(lc.p2Healed ?? 0),
+        Number(lc.p2ShieldBlocked ?? 0),
         Number(lc.p2HpLost ?? 0),
       ),
       difference: Number(lc.difference ?? 0),
       winnerSeat: (lc.winnerSeat as SeatId | 'tie') ?? 'tie',
       isSwordTie: Boolean(lc.isSwordTie),
+      shieldOutcome: (lc.shieldOutcome as 'none' | 'blocked' | 'penetrated') ?? 'none',
+      shieldDefenderSeat:
+        lc.shieldDefenderSeat === 'p1' || lc.shieldDefenderSeat === 'p2'
+          ? lc.shieldDefenderSeat
+          : null,
       damageDealt: Number(lc.damageDealt ?? 0),
+      damageBlocked: Number(lc.shieldBlocked ?? 0),
       streakBonusApplied: 0,
       modifierBonusApplied: 0,
       summary: String(lc.summary ?? ''),
@@ -468,7 +483,7 @@ export function roomToGameState(room: OnlineRoomData, previous?: GameState | nul
         clashesWon: prevSeatStats.p1.clashesWon + (lastClash.winnerSeat === 'p1' ? 1 : 0),
         clashesParried: prevSeatStats.p1.clashesParried + (lastClash.winnerSeat === 'tie' ? 1 : 0),
         damageDealt: prevSeatStats.p1.damageDealt + (lastClash.winnerSeat === 'p1' ? lastClash.damageDealt : 0),
-        damageBlocked: 0,
+        damageBlocked: prevSeatStats.p1.damageBlocked + (lastClash.p1Hands.shieldBlockedAmount ?? 0),
         healed: prevSeatStats.p1.healed + lastClash.p1Hands.healedAmount,
         biggestRoll: Math.max(prevSeatStats.p1.biggestRoll, lastClash.p1Roll.rawDamage),
         coinTossWon: room.coinToss?.winnerSeat === 'p1' || prevSeatStats.p1.coinTossWon,
@@ -484,7 +499,7 @@ export function roomToGameState(room: OnlineRoomData, previous?: GameState | nul
         clashesWon: prevSeatStats.p2.clashesWon + (lastClash.winnerSeat === 'p2' ? 1 : 0),
         clashesParried: prevSeatStats.p2.clashesParried + (lastClash.winnerSeat === 'tie' ? 1 : 0),
         damageDealt: prevSeatStats.p2.damageDealt + (lastClash.winnerSeat === 'p2' ? lastClash.damageDealt : 0),
-        damageBlocked: 0,
+        damageBlocked: prevSeatStats.p2.damageBlocked + (lastClash.p2Hands.shieldBlockedAmount ?? 0),
         healed: prevSeatStats.p2.healed + lastClash.p2Hands.healedAmount,
         biggestRoll: Math.max(prevSeatStats.p2.biggestRoll, lastClash.p2Roll.rawDamage),
         coinTossWon: room.coinToss?.winnerSeat === 'p2' || prevSeatStats.p2.coinTossWon,
@@ -879,3 +894,28 @@ export async function deleteRoomAdmin(code: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export async function fetchActiveRooms(): Promise<OnlineRoomData[]> {
+  const path = 'rooms';
+  try {
+    const q = query(
+      collection(db, 'rooms'),
+      where('status', 'in', ['waiting', 'playing']),
+      orderBy('updatedAt', 'desc'),
+      limit(25),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as OnlineRoomData);
+  } catch (error) {
+    try {
+      const fallbackQ = query(collection(db, 'rooms'), limit(30));
+      const snap = await getDocs(fallbackQ);
+      return snap.docs
+        .map((d) => d.data() as OnlineRoomData)
+        .filter((r) => r.status === 'waiting' || r.status === 'playing');
+    } catch (innerErr) {
+      handleFirestoreError(innerErr, OperationType.LIST, path);
+    }
+  }
+}
+

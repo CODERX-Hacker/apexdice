@@ -25,13 +25,20 @@ import {
   AVATAR_OPTIONS,
   AvatarId,
   CAREER_BADGES,
+  CHARM_CATALOG,
   computeClashWinRate,
   computeWinRate,
   formatKdRatio,
   getArenaRankFromRating,
   getCareerMilestones,
+  getCharmSpec,
+  getNameStyleSpec,
+  getRoleSpec,
   MatchHistoryEntry,
+  NAME_STYLE_OPTIONS,
+  NameStyleId,
   PlayerProfile,
+  sanitizeNameStyle,
   TITLE_TAGS,
 } from '../game/profileStats';
 import { getFirebaseAuthConsoleUrl } from '../services/profileService';
@@ -48,6 +55,7 @@ interface ProfileModalProps {
   authBusy: boolean;
   authError?: string;
   anonymousAuthNotice: boolean;
+  charmsEnabled?: boolean;
   onClose: () => void;
   onDismissAuthError?: () => void;
   onGuestLogin: () => Promise<void>;
@@ -59,7 +67,9 @@ interface ProfileModalProps {
     displayName: string;
     titleTag: string;
     avatarId: AvatarId;
+    nameStyle?: NameStyleId;
   }) => Promise<void>;
+  onSelectCharm?: (charmId: string | null) => Promise<void>;
   onRefreshLeaderboard: () => Promise<void>;
 }
 
@@ -72,6 +82,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   authBusy,
   authError = '',
   anonymousAuthNotice,
+  charmsEnabled = true,
   onClose,
   onDismissAuthError,
   onGuestLogin,
@@ -80,14 +91,17 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onUpgradeGuestToGoogle,
   onSignOut,
   onSaveIdentity,
+  onSelectCharm,
   onRefreshLeaderboard,
 }) => {
   const [tab, setTab] = useState<ProfileTab>(initialTab);
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState('');
   const [editTitle, setEditTitle] = useState<string>(TITLE_TAGS[0]);
+  const [editNameStyle, setEditNameStyle] = useState<NameStyleId>('default');
   const [editAvatar, setEditAvatar] = useState<AvatarId>('dice');
   const [saving, setSaving] = useState(false);
+  const [charmBusy, setCharmBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
 
   useEffect(() => {
@@ -102,6 +116,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     if (profile) {
       setEditName(profile.displayName);
       setEditTitle(profile.titleTag);
+      setEditNameStyle(sanitizeNameStyle(profile.nameStyle));
       setEditAvatar(profile.avatarId);
     }
   }, [profile]);
@@ -109,6 +124,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   if (!open) return null;
 
   const rank = profile ? getArenaRankFromRating(profile.rating) : getArenaRankFromRating(1000);
+  const roleSpec = getRoleSpec(profile?.role);
+  const nameStyleSpec = getNameStyleSpec(profile?.nameStyle);
+  const isRoleAdmin = roleSpec.id === 'admin';
   const kdText = profile ? formatKdRatio(profile.kills, profile.deaths) : '0.00';
   const winRate = profile ? computeWinRate(profile.matchesWon, profile.matchesPlayed) : 0;
   const clashRate = profile ? computeClashWinRate(profile.clashesWon, profile.clashesPlayed) : 0;
@@ -129,6 +147,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         displayName: editName,
         titleTag: editTitle,
         avatarId: editAvatar,
+        nameStyle: editNameStyle,
       });
       setEditing(false);
       setFeedback('Profile updated.');
@@ -136,6 +155,24 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       setFeedback(err instanceof Error ? err.message : 'Unable to save profile.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const equippedCharm = charmsEnabled ? getCharmSpec(profile?.equippedCharmId) : null;
+
+  const handleToggleCharm = async (charmId: string) => {
+    if (!profile || !onSelectCharm || charmBusy) return;
+    setCharmBusy(true);
+    setFeedback('');
+    try {
+      const nextId = profile.equippedCharmId === charmId ? null : charmId;
+      await onSelectCharm(nextId);
+      const spec = getCharmSpec(nextId);
+      setFeedback(spec ? `Equipped ${spec.name} (${spec.shortPerk}).` : 'Charm unequipped.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to update charm.');
+    } finally {
+      setCharmBusy(false);
     }
   };
 
@@ -147,7 +184,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       data-testid="profile-modal"
       className="fixed inset-0 z-50 bg-slate-900/65 flex items-center justify-center p-3 sm:p-5"
     >
-      <div className="w-full max-w-4xl max-h-[92vh] rounded-2xl bg-white border-2 border-slate-300 shadow-2xl flex flex-col overflow-hidden text-slate-900">
+      <div className="w-full max-w-4xl max-h-[92vh] rounded-2xl bg-white border-2 border-slate-300 shadow-2xl flex flex-col overflow-hidden text-slate-900 animate-modal-pop">
         {/* Top Modal Header */}
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200 bg-slate-50/70">
           <div className="flex items-center gap-3 min-w-0">
@@ -160,11 +197,21 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-display text-lg sm:text-xl font-extrabold text-slate-900 truncate">
+                <h2
+                  className={`font-display text-lg sm:text-xl font-extrabold truncate ${
+                    profile ? nameStyleSpec.lightClass : 'text-slate-900'
+                  }`}
+                >
                   {profile ? profile.displayName : 'Arena Duelist Profile'}
                 </h2>
                 {profile && (
                   <>
+                    <span
+                      title={roleSpec.powerSummary}
+                      className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold ${roleSpec.badgeLightClass}`}
+                    >
+                      {roleSpec.label}
+                    </span>
                     <span className="text-slate-300" aria-hidden="true">
                       ·
                     </span>
@@ -236,7 +283,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               { id: 'history', label: `Match History (${recentMatches.length})`, icon: History },
               {
                 id: 'badges',
-                label: `Badges & Goals (${profile?.unlockedBadges.length ?? 0}/${CAREER_BADGES.length})`,
+                label: `Charms & Badges (${profile?.unlockedCharms?.length ?? 0}/${CHARM_CATALOG.length})`,
                 icon: Award,
               },
               { id: 'leaderboard', label: 'Leaderboard', icon: Crown },
@@ -376,22 +423,27 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
               {/* TAB 1: OVERVIEW & K/D STATS */}
               {tab === 'overview' && profile && (
-                <div className="space-y-5">
+                <div className="space-y-5 animate-panel-enter">
                   {/* Customize Identity Toggle / Form */}
                   <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
                         <AvatarEmblem avatarId={profile.avatarId} size="sm" />
-                        <div>
-                          <div className="text-sm font-bold text-slate-900">
-                            {profile.displayName}{' '}
-                            <span className="text-slate-400 font-normal">·</span>{' '}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold">
+                            <span className={nameStyleSpec.lightClass}>{profile.displayName}</span>
+                            <span className="text-slate-400 font-normal">·</span>
                             <span className="text-xs font-semibold text-amber-700">
                               {profile.titleTag}
                             </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold ${roleSpec.badgeLightClass}`}
+                            >
+                              {roleSpec.label}
+                            </span>
                           </div>
-                          <div className="text-xs text-slate-500">
-                            Used automatically as Player 1 name in Solo, Demo, and Online matches
+                          <div className="text-xs text-slate-500 mt-0.5">
+                            Role Power: <span className="font-semibold text-slate-700">{roleSpec.powerSummary}</span>
                           </div>
                         </div>
                       </div>
@@ -409,6 +461,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                         )}
                         <button
                           type="button"
+                          data-testid="profile-customize-toggle"
                           onClick={() => setEditing((v) => !v)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold text-slate-800 cursor-pointer"
                         >
@@ -423,10 +476,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <label className="block space-y-1">
                             <span className="text-xs font-semibold text-slate-600">
-                              Gamertag / Display Name
+                              Custom Name / Gamertag
                             </span>
                             <input
                               type="text"
+                              data-testid="profile-edit-name"
                               maxLength={40}
                               required
                               value={editName}
@@ -436,45 +490,92 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                           </label>
                           <label className="block space-y-1">
                             <span className="text-xs font-semibold text-slate-600">
-                              Duelist Title Tag
+                              Custom Title Tag (type any or pick preset)
                             </span>
-                            <select
+                            <input
+                              type="text"
+                              list="profile-title-presets"
+                              data-testid="profile-edit-title"
+                              maxLength={40}
+                              required
                               value={editTitle}
                               onChange={(e) => setEditTitle(e.target.value)}
+                              placeholder="e.g. Dice Sovereign"
                               className="w-full px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-amber-500"
-                            >
+                            />
+                            <datalist id="profile-title-presets">
                               {TITLE_TAGS.map((tag) => (
-                                <option key={tag} value={tag}>
-                                  {tag}
-                                </option>
+                                <option key={tag} value={tag} />
                               ))}
-                            </select>
+                            </datalist>
                           </label>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-slate-600">Custom Name Style</span>
+                            <span className="font-mono text-slate-500">
+                              Preview:{' '}
+                              <strong className={getNameStyleSpec(editNameStyle).lightClass}>
+                                {editName.trim() || profile.displayName}
+                              </strong>
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {NAME_STYLE_OPTIONS.map((styleOpt) => {
+                              const locked = Boolean(styleOpt.adminOnly && !isRoleAdmin);
+                              const selected = editNameStyle === styleOpt.id;
+                              return (
+                                <button
+                                  key={styleOpt.id}
+                                  type="button"
+                                  disabled={locked}
+                                  onClick={() => setEditNameStyle(styleOpt.id)}
+                                  data-testid={`name-style-${styleOpt.id}`}
+                                  title={locked ? 'Admin exclusive style' : styleOpt.label}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                                    selected
+                                      ? 'border-amber-500 bg-amber-50 text-slate-900'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                                  } ${locked ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'}`}
+                                >
+                                  <span className={`w-2.5 h-2.5 rounded-full ${styleOpt.swatchClass}`} />
+                                  {styleOpt.label}
+                                  {locked ? ' (Admin)' : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
 
                         <div className="space-y-1.5">
                           <span className="text-xs font-semibold text-slate-600">
                             Select Arena Emblem
                           </span>
-                          <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
-                            {AVATAR_OPTIONS.map((opt) => (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => setEditAvatar(opt.id)}
-                                title={opt.label}
-                                className={`flex flex-col items-center gap-1 p-2 rounded-xl border-2 transition-colors cursor-pointer ${
-                                  editAvatar === opt.id
-                                    ? 'border-amber-500 bg-amber-50'
-                                    : 'border-slate-200 bg-white hover:border-slate-300'
-                                }`}
-                              >
-                                <AvatarEmblem avatarId={opt.id} size="sm" />
-                                <span className="text-[10px] font-semibold text-slate-700 truncate max-w-full">
-                                  {opt.label.split(' ')[0]}
-                                </span>
-                              </button>
-                            ))}
+                          <div className="grid grid-cols-5 sm:grid-cols-10 gap-2">
+                            {AVATAR_OPTIONS.map((opt) => {
+                              const locked = Boolean(opt.adminOnly && !isRoleAdmin);
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  disabled={locked}
+                                  onClick={() => setEditAvatar(opt.id)}
+                                  data-testid={`avatar-opt-${opt.id}`}
+                                  title={locked ? `${opt.label} — Admin Exclusive` : opt.label}
+                                  className={`flex flex-col items-center gap-1 p-2 rounded-xl border-2 transition-colors ${
+                                    editAvatar === opt.id
+                                      ? 'border-amber-500 bg-amber-50'
+                                      : 'border-slate-200 bg-white hover:border-slate-300'
+                                  } ${locked ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'}`}
+                                >
+                                  <AvatarEmblem avatarId={opt.id} size="sm" />
+                                  <span className="text-[10px] font-semibold text-slate-700 truncate max-w-full">
+                                    {locked ? 'Admin' : opt.label.split(' ')[0]}
+                                  </span>
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
 
@@ -482,6 +583,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                           <button
                             type="submit"
                             disabled={saving}
+                            data-testid="profile-save-btn"
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs sm:text-sm cursor-pointer"
                           >
                             <Check className="w-4 h-4" aria-hidden="true" />
@@ -490,6 +592,33 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                         </div>
                       </form>
                     )}
+                  </div>
+
+                  {/* Compact Single-Row Active Charm Strip */}
+                  <div className="rounded-xl bg-amber-50/70 border border-amber-200 px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Sparkles className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+                      <span className="font-bold text-slate-800 shrink-0">Active Charm:</span>
+                      {!charmsEnabled ? (
+                        <span className="text-slate-500">Disabled by Arena Admin</span>
+                      ) : equippedCharm ? (
+                        <span className="text-slate-900 truncate">
+                          <strong>{equippedCharm.name}</strong>{' '}
+                          <span className="font-mono text-amber-800">({equippedCharm.shortPerk})</span>
+                        </span>
+                      ) : (
+                        <span className="text-slate-600 truncate">
+                          None equipped ({profile.unlockedCharms?.length ?? 0}/{CHARM_CATALOG.length} unlocked)
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTab('badges')}
+                      className="font-bold text-amber-800 hover:text-amber-600 shrink-0 cursor-pointer whitespace-nowrap"
+                    >
+                      Manage Charms →
+                    </button>
                   </div>
 
                   {/* Primary K/D, Win Rate, MMR, Clash Rate Cards */}
@@ -602,7 +731,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
               {/* TAB 2: MATCH HISTORY */}
               {tab === 'history' && profile && (
-                <div className="space-y-3">
+                <div className="space-y-3 animate-panel-enter">
                   {recentMatches.length === 0 ? (
                     <div className="rounded-xl bg-slate-50 border border-slate-200 p-8 text-center text-sm text-slate-600">
                       No completed matches recorded yet. Finish any duel against AI, Local, or Online to log your K/D history here!
@@ -654,9 +783,73 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 </div>
               )}
 
-              {/* TAB 3: BADGES & CAREER MILESTONES */}
+              {/* TAB 3: CHARMS, BADGES & CAREER MILESTONES */}
               {tab === 'badges' && profile && (
-                <div className="space-y-5">
+                <div className="space-y-5 animate-panel-enter">
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-display text-sm font-bold text-slate-900">
+                        Profile Charms ({profile.unlockedCharms?.length ?? 0}/{CHARM_CATALOG.length})
+                      </h3>
+                      <span className="text-[11px] text-slate-500">
+                        {charmsEnabled
+                          ? 'Equip 1 charm for active match & shop perks'
+                          : 'Charms temporarily paused by Admin'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {CHARM_CATALOG.map((charm) => {
+                        const unlocked = (profile.unlockedCharms ?? []).includes(charm.id);
+                        const equipped = charmsEnabled && profile.equippedCharmId === charm.id;
+                        return (
+                          <div
+                            key={charm.id}
+                            data-testid={`charm-card-${charm.id}`}
+                            className={`rounded-xl border-2 p-3.5 flex items-center justify-between gap-3 transition-colors ${
+                              equipped
+                                ? 'bg-amber-50/90 border-amber-500'
+                                : unlocked
+                                ? 'bg-white border-emerald-300'
+                                : 'bg-slate-50 border-slate-200 opacity-65'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-display text-sm font-bold text-slate-900">
+                                  {charm.name}
+                                </span>
+                                <span className="text-[11px] font-mono font-bold text-amber-700">
+                                  {charm.shortPerk}
+                                </span>
+                              </div>
+                              <div className="text-xs text-slate-600 mt-0.5">{charm.description}</div>
+                              {!unlocked && (
+                                <div className="text-[11px] font-mono text-slate-500 mt-1">
+                                  Unlock: {charm.unlockHint}
+                                </div>
+                              )}
+                            </div>
+                            {unlocked && onSelectCharm && (
+                              <button
+                                type="button"
+                                disabled={charmBusy || !charmsEnabled}
+                                data-testid={`equip-charm-${charm.id}`}
+                                onClick={() => void handleToggleCharm(charm.id)}
+                                className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                                  equipped
+                                    ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                                    : 'bg-slate-900 text-white hover:bg-slate-800 disabled:bg-slate-300'
+                                }`}
+                              >
+                                {equipped ? 'Equipped' : 'Equip'}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <div className="space-y-2.5">
                     <h3 className="font-display text-sm font-bold text-slate-900">
                       Active Career Milestones
@@ -730,7 +923,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
               {/* TAB 4: ARENA LEADERBOARD */}
               {tab === 'leaderboard' && (
-                <div className="space-y-3">
+                <div className="space-y-3 animate-panel-enter">
                   <div className="flex items-center justify-between text-xs text-slate-600">
                     <span>Top Duelists ranked by MMR Rating &amp; Career K/D Ratio</span>
                     <button
@@ -757,28 +950,50 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       <tbody className="divide-y divide-slate-200 font-mono tabular-nums">
                         {leaderboard.map((row, idx) => {
                           const isMe = profile?.uid === row.uid;
+                          const isTop = idx === 0;
                           const rowRank = getArenaRankFromRating(row.rating);
+                          const rowRole = getRoleSpec(row.role);
+                          const rowStyle = getNameStyleSpec(row.nameStyle);
                           const rowWin = computeWinRate(row.matchesWon, row.matchesPlayed);
+                          const rowCharm = getCharmSpec(row.equippedCharmId);
                           return (
                             <tr
                               key={row.uid}
-                              className={isMe ? 'bg-amber-50/90 font-semibold' : 'bg-white'}
+                              className={
+                                isMe
+                                  ? 'bg-amber-50/90 font-semibold'
+                                  : isTop
+                                  ? 'bg-amber-50/40'
+                                  : 'bg-white'
+                              }
                             >
                               <td className="py-2.5 px-3 font-extrabold text-slate-500">
-                                {idx + 1}
+                                <span className="inline-flex items-center gap-1">
+                                  {isTop && <Crown className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />}
+                                  {idx + 1}
+                                </span>
                               </td>
                               <td className="py-2.5 px-3 font-sans">
                                 <div className="flex items-center gap-2.5">
                                   <AvatarEmblem avatarId={row.avatarId} size="xs" />
                                   <div className="min-w-0">
-                                    <div className="font-bold text-slate-900 truncate">
-                                      {row.displayName}{' '}
+                                    <div className="flex items-center gap-1.5 flex-wrap font-bold truncate">
+                                      <span className={rowStyle.lightClass}>{row.displayName}</span>
+                                      {rowRole.id !== 'player' && (
+                                        <span
+                                          title={rowRole.powerSummary}
+                                          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold ${rowRole.badgeLightClass}`}
+                                        >
+                                          {rowRole.shortTag}
+                                        </span>
+                                      )}
                                       {isMe && (
                                         <span className="text-xs font-mono text-amber-700">(You)</span>
                                       )}
                                     </div>
                                     <div className="text-[11px] text-slate-500">
                                       {rowRank.name} · {row.titleTag}
+                                      {rowCharm ? ` · ${rowCharm.name}` : ''}
                                     </div>
                                   </div>
                                 </div>

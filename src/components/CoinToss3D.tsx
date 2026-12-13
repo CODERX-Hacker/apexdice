@@ -123,7 +123,7 @@ function createCoinFaceTexture(side: CoinSide, maxAniso: number): THREE.CanvasTe
 
     ctx.font = '700 22px ui-monospace, monospace';
     ctx.fillStyle = '#78350F';
-    ctx.fillText('★ APEX MATCH TOSS ★', cx, cy - 150);
+    ctx.fillText('★ TRIAD MATCH TOSS ★', cx, cy - 150);
   } else {
     // Bold Octa D8 Diamond Crest for TAILS
     ctx.save();
@@ -289,6 +289,7 @@ export const CoinToss3D: React.FC<CoinToss3DProps> = ({
   const dragPitchRef = useRef<number>(0.42);
   const isDraggingRef = useRef<boolean>(false);
   const lastPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const lookTargetRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 0.8, 0));
 
   // Update idle preview side ONLY while waiting for toss
   useEffect(() => {
@@ -648,22 +649,23 @@ export const CoinToss3D: React.FC<CoinToss3DProps> = ({
           setAnimState('settled');
         }
       } else {
-        // Settled showcase: coin rests crisply flat on the pitch showing winning face + slow hero orbit!
+        // Settled showcase: coin rests crisply flat on the arena stage showing winning face + smooth camera settle
         if (!isDraggingRef.current) {
-          dragAngleRef.current += isSoftwareGl ? 0.045 : 0.006;
+          dragAngleRef.current += isSoftwareGl ? 0.042 : 0.0055;
         }
         coinGroup.position.set(0, 0.11, 0);
         coinGroup.rotation.x = targetSideRef.current === 'heads' ? 0 : Math.PI;
-        coinGroup.rotation.z = 0;
+        coinGroup.rotation.z = THREE.MathUtils.lerp(coinGroup.rotation.z, 0, 0.18);
 
         const orbitDist = 3.9;
-        const camY = 2.95;
-        camera.position.set(
+        const desiredCam = new THREE.Vector3(
           Math.sin(dragAngleRef.current) * orbitDist,
-          camY,
+          2.95,
           Math.cos(dragAngleRef.current) * orbitDist,
         );
-        camera.lookAt(0, 0.1, 0);
+        camera.position.lerp(desiredCam, isSoftwareGl ? 0.34 : 0.12);
+        lookTargetRef.current.lerp(new THREE.Vector3(0, 0.1, 0), isSoftwareGl ? 0.38 : 0.14);
+        camera.lookAt(lookTargetRef.current);
 
         contactShadow.scale.set(1.02, 1.02, 1);
         shadowMat.opacity = 0.75;
@@ -732,7 +734,7 @@ export const CoinToss3D: React.FC<CoinToss3DProps> = ({
 
   return (
     <section
-      aria-label="Match 3D Cricket Coin Flip"
+      aria-label="Match 3D Coin Flip"
       data-testid="coin-toss-screen"
       className="bg-white border-2 border-slate-300 rounded-2xl p-5 sm:p-6 shadow-sm space-y-5"
     >
@@ -741,7 +743,7 @@ export const CoinToss3D: React.FC<CoinToss3DProps> = ({
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs font-mono font-semibold text-amber-700">
             <Crown className="w-4 h-4" aria-hidden="true" />
-            <span>Match Opening · Official 3D Cricket Coin Toss</span>
+            <span>Match Opening · Coin Toss</span>
           </div>
           <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
             {toss.result && animState === 'settled'
@@ -767,13 +769,13 @@ export const CoinToss3D: React.FC<CoinToss3DProps> = ({
         </div>
       </div>
 
-      {/* 3D Orbit Cricket Coin Canvas */}
+      {/* 3D Orbit Coin Canvas */}
       <div className="relative rounded-2xl border-2 border-slate-200 overflow-hidden bg-slate-50">
         <div
           ref={mountRef}
           data-testid="coin-toss-3d-canvas"
           className="w-full h-[300px] sm:h-[360px]"
-          aria-label="Interactive 3D orbiting cricket coin flip"
+          aria-label="Interactive 3D orbiting coin flip"
         />
         <div className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-white/90 border border-slate-200 font-mono text-[11px] font-bold text-slate-700 pointer-events-none">
           {animState === 'flipping'

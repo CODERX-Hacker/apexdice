@@ -35,6 +35,12 @@ service cloud.firestore {
         );
     }
 
+    function isStaffMember() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/profiles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.get('role', 'player') in ['moderator', 'operator', 'admin'];
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -81,11 +87,13 @@ service cloud.firestore {
         return data.keys().hasAll([
             'announcementBanner', 'maintenanceMode', 'allowGuestCloudSync',
             'defaultMaxHealth', 'defaultStartingCredits', 'defaultCreditsPerTurn', 'defaultTargetWins',
+            'charmsEnabled', 'charmDropRatePct', 'strongMoveRarityBias',
             'updatedBy', 'updatedAtMs', 'updatedAt'
           ])
           && data.keys().hasOnly([
             'announcementBanner', 'maintenanceMode', 'allowGuestCloudSync',
             'defaultMaxHealth', 'defaultStartingCredits', 'defaultCreditsPerTurn', 'defaultTargetWins',
+            'charmsEnabled', 'charmDropRatePct', 'strongMoveRarityBias',
             'updatedBy', 'updatedAtMs', 'updatedAt'
           ])
           && data.announcementBanner is string && data.announcementBanner.size() <= 180
@@ -95,6 +103,9 @@ service cloud.firestore {
           && data.defaultStartingCredits is int && data.defaultStartingCredits >= 0 && data.defaultStartingCredits <= 20
           && data.defaultCreditsPerTurn is int && data.defaultCreditsPerTurn >= 1 && data.defaultCreditsPerTurn <= 10
           && data.defaultTargetWins is int && data.defaultTargetWins >= 1 && data.defaultTargetWins <= 10
+          && data.charmsEnabled is bool
+          && data.charmDropRatePct is int && data.charmDropRatePct >= 0 && data.charmDropRatePct <= 100
+          && data.strongMoveRarityBias is int && data.strongMoveRarityBias >= 0 && data.strongMoveRarityBias <= 100
           && data.updatedBy is string && data.updatedBy.size() <= 80
           && data.updatedAtMs is int && data.updatedAtMs >= 0
           && data.updatedAt is timestamp;
@@ -188,12 +199,13 @@ service cloud.firestore {
             'createdAt', 'updatedAt'
           ])
           && data.keys().hasOnly([
-            'uid', 'displayName', 'titleTag', 'avatarId', 'accountType', 'isPublic',
+            'uid', 'displayName', 'titleTag', 'avatarId', 'role', 'nameStyle', 'accountType', 'isPublic',
             'rating', 'matchesPlayed', 'matchesWon', 'matchesLost',
             'kills', 'deaths', 'clashesPlayed', 'clashesWon', 'clashesParried',
             'totalDamageDealt', 'totalDamageBlocked', 'totalHealed',
             'biggestRoll', 'bestWinStreak', 'currentWinStreak',
             'coinTossWins', 'coinTossTotal', 'favoriteSkill', 'unlockedBadges',
+            'unlockedCharms', 'equippedCharmId',
             'isBanned', 'banReason', 'adminNote', 'lastSeenMs', 'lastMode',
             'createdAt', 'updatedAt'
           ])
@@ -201,7 +213,9 @@ service cloud.firestore {
           && data.uid == uid
           && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
           && data.titleTag is string && data.titleTag.size() >= 1 && data.titleTag.size() <= 40
-          && data.avatarId in ['crown', 'sword', 'shield', 'flame', 'dice', 'phoenix', 'titan', 'wolf']
+          && data.avatarId in ['crown', 'sword', 'shield', 'flame', 'dice', 'phoenix', 'titan', 'wolf', 'cyber', 'sovereign']
+          && (!('role' in data) || data.role in ['player', 'kid', 'vip', 'moderator', 'operator', 'admin'])
+          && (!('nameStyle' in data) || data.nameStyle in ['default', 'gold', 'emerald', 'crimson', 'violet', 'cyber', 'royal'])
           && data.accountType in ['google', 'guest']
           && data.isPublic is bool
           && data.rating is int && data.rating >= 100 && data.rating <= 5000
@@ -225,6 +239,8 @@ service cloud.firestore {
           && data.unlockedBadges is list
           && data.unlockedBadges.size() <= 20
           && (data.unlockedBadges.size() == 0 || data.unlockedBadges[0] is string)
+          && (!('unlockedCharms' in data) || (data.unlockedCharms is list && data.unlockedCharms.size() <= 12 && (data.unlockedCharms.size() == 0 || data.unlockedCharms[0] is string)))
+          && (!('equippedCharmId' in data) || data.equippedCharmId == null || (data.equippedCharmId is string && data.equippedCharmId.size() >= 1 && data.equippedCharmId.size() <= 40))
           && (!('isBanned' in data) || data.isBanned is bool)
           && (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 200))
           && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 240))
@@ -245,6 +261,9 @@ service cloud.firestore {
 
       allow create: if isActorUid(uid)
         && isValidProfile(request.resource.data)
+        && (!('role' in request.resource.data) || request.resource.data.role == 'player' || isAdmin())
+        && (request.resource.data.avatarId != 'sovereign' || isAdmin())
+        && (!('nameStyle' in request.resource.data) || request.resource.data.nameStyle != 'royal' || isAdmin())
         && (!('isBanned' in request.resource.data) || request.resource.data.isBanned == false)
         && (!('banReason' in request.resource.data) || request.resource.data.banReason == '')
         && (!('adminNote' in request.resource.data) || request.resource.data.adminNote == '')
@@ -260,16 +279,20 @@ service cloud.firestore {
           (
             isActorUid(uid)
             && resource.data.get('isBanned', false) == false
+            && request.resource.data.get('role', 'player') == resource.data.get('role', 'player')
+            && (request.resource.data.avatarId != 'sovereign' || resource.data.get('role', 'player') == 'admin' || isAdmin())
+            && (request.resource.data.get('nameStyle', 'default') != 'royal' || resource.data.get('role', 'player') == 'admin' || isAdmin())
             && request.resource.data.get('isBanned', false) == resource.data.get('isBanned', false)
             && request.resource.data.get('banReason', '') == resource.data.get('banReason', '')
             && request.resource.data.get('adminNote', '') == resource.data.get('adminNote', '')
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'displayName', 'titleTag', 'avatarId', 'accountType', 'isPublic',
+              'displayName', 'titleTag', 'avatarId', 'nameStyle', 'accountType', 'isPublic',
               'rating', 'matchesPlayed', 'matchesWon', 'matchesLost',
               'kills', 'deaths', 'clashesPlayed', 'clashesWon', 'clashesParried',
               'totalDamageDealt', 'totalDamageBlocked', 'totalHealed',
               'biggestRoll', 'bestWinStreak', 'currentWinStreak',
               'coinTossWins', 'coinTossTotal', 'favoriteSkill', 'unlockedBadges',
+              'unlockedCharms', 'equippedCharmId',
               'lastSeenMs', 'lastMode', 'updatedAt'
             ])
           )
@@ -382,11 +405,12 @@ service cloud.firestore {
       // Anyone with the exact 6-character room code can view/subscribe to that room
       allow get: if isValidRoomCode(roomId);
 
-      // Listing rooms remains restricted to the signed-in participant or Admin
+      // Listing rooms remains restricted to the signed-in participant, Staff, or Admin
       allow list: if isSignedIn()
         && (
           resource.data.hostUid == request.auth.uid
           || resource.data.guestUid == request.auth.uid
+          || isStaffMember()
           || isAdmin()
         );
 
@@ -400,7 +424,7 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
 
-      // Open join-by-code, live gameplay sync, forfeit, and Admin room control
+      // Open join-by-code, live gameplay sync, forfeit, and Staff/Admin room control
       allow update: if isValidRoomCode(roomId)
         && isValidRoom(request.resource.data)
         && (resource.data.status != 'finished' || isAdmin())
@@ -431,7 +455,7 @@ service cloud.firestore {
             ])
           )
           || (
-            isAdmin()
+            (isAdmin() || isStaffMember())
             && request.resource.data.guestUid == resource.data.guestUid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'status', 'winnerSeat', 'phase', 'lastActionSummary', 'updatedAt'

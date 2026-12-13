@@ -159,16 +159,20 @@ test('Direct HP damage applies immediately, Heal caps at Max HP, and HP never dr
   assert.equal(sDirect.lastClash?.damageDealt, 6);
   assert.equal(sDirect.players.p2.hp, 34);
 
-  // Healing skill (1.4 Leech Tap) caps strictly at Max HP
+  // Healing skill (1.4 Vital Potion: Potion + Shield) caps strictly at Max HP & defends
   let sHeal = enterBattleReady(30);
   sHeal.players.p1.attacks.push({ code: '1.4', level: 1 });
   sHeal.players.p1.activeSkills = ['0.0', '1.4'];
   sHeal.players.p1.hp = 29; // Only 1 HP missing
   sHeal = selectPlayerAttack(sHeal, 'p1', '1.4');
-  // P1 rolls 6 (0.99), P2 rolls 1 (0.0) -> P1 deals 6 dmg & heals -> capped at +1 HP (30/30)
+  // P1 rolls 6 Shield + Heal +3 (0.99), P2 rolls 1 Attack (0.0) -> P1 blocks Attack (0 dmg) & heals capped at +1 HP (30/30)
   sHeal = resolveSimultaneousClash(sHeal, sequenceRng([0.99, 0.0]));
   assert.equal(sHeal.players.p1.hp, 30, 'HP must be capped strictly at Max HP');
   assert.equal(sHeal.lastClash?.p1Hands.healedAmount, 1);
+  assert.equal(sHeal.lastClash?.p1Hands.healCount, 1);
+  assert.equal(sHeal.lastClash?.p1Hands.shieldCount, 1);
+  assert.equal(sHeal.lastClash?.p1Hands.swordCount, 0);
+  assert.equal(sHeal.lastClash?.shieldOutcome, 'blocked');
 
   // Overkill never drops HP below 0
   let sOverkill = enterBattleReady(40);
@@ -383,4 +387,160 @@ test('stepped multi-dice caps: 1D max 6, 2D max 6 then 5, 3D max 6 then 5 then 4
     assert.ok(roll3d.baseDice[2] >= 1 && roll3d.baseDice[2] <= 4);
   }
 });
+
+test('all 20 skills are balanced across Attack (sword), Block (shield), and Heal (potion + shield) with block/penetration mechanics', () => {
+  const swords = ATTACK_CATALOG.filter((a) => a.handKind === 'sword');
+  const shields = ATTACK_CATALOG.filter((a) => a.handKind === 'shield');
+  const heals = ATTACK_CATALOG.filter((a) => a.handKind === 'heal');
+
+  assert.equal(ATTACK_CATALOG.length, 20);
+  assert.ok(swords.length >= 8, 'At least 8 attack sword skills');
+  assert.ok(shields.length >= 5, 'At least 5 block shield skills');
+  assert.ok(heals.length >= 4, 'At least 4 heal potion + shield skills');
+  assert.equal(swords.length + shields.length + heals.length, 20);
+
+  // Case 1: Attack <= Shield -> Blocked (0 damage, sword hits shield and falls)
+  let sBlock = enterBattleReady(40);
+  sBlock.players.p2.attacks.push({ code: '2.3', level: 1 }); // 2.3 Tower Shield: 1D6 + 2 Block
+  sBlock.players.p2.activeSkills = ['0.0', '2.3'];
+  sBlock = selectPlayerAttack(sBlock, 'p1', '0.0'); // 1D6 Sword
+  sBlock = selectPlayerAttack(sBlock, 'p2', '2.3');
+  // P1 rolls 4 (0.55 -> 4), P2 rolls 4 (0.55 -> 4+2=6 Shield) -> 4 <= 6 -> BLOCKED!
+  sBlock = resolveSimultaneousClash(sBlock, sequenceRng([0.55, 0.55]));
+  assert.equal(sBlock.lastClash?.shieldOutcome, 'blocked');
+  assert.equal(sBlock.lastClash?.shieldDefenderSeat, 'p2');
+  assert.equal(sBlock.lastClash?.damageDealt, 0);
+  assert.equal(sBlock.lastClash?.damageBlocked, 4);
+  assert.equal(sBlock.players.p2.hp, 40);
+  assert.equal(sBlock.lastClash?.p2Hands.shieldCount, 1);
+  assert.equal(sBlock.lastClash?.p2Hands.swordCount, 0);
+  assert.equal(sBlock.lastClash?.p2Hands.healCount, 0);
+
+  // Case 2: Attack > Shield -> Penetrated! Excess damage (atk - shield) hits defender
+  let sPierce = enterBattleReady(40);
+  sPierce.players.p1.attacks.push({ code: '4.1', level: 1 }); // 4.1 Titan Hammer: 2D (6·5) + 4
+  sPierce.players.p1.activeSkills = ['0.0', '4.1'];
+  sPierce.players.p2.attacks.push({ code: '1.2', level: 1 }); // 1.2 Iron Buckler: 1D6 Block (re-spin 1)
+  sPierce.players.p2.activeSkills = ['0.0', '1.2'];
+  sPierce = selectPlayerAttack(sPierce, 'p1', '4.1');
+  sPierce = selectPlayerAttack(sPierce, 'p2', '1.2');
+  // P1 rolls max [6, 5] + 4 = 15 Attack; P2 rolls [3] (no respin) -> 15 > 3 -> Pierces for 12 DMG!
+  sPierce = resolveSimultaneousClash(sPierce, sequenceRng([0.99, 0.99, 0.4]));
+  assert.equal(sPierce.lastClash?.p1Roll.rawDamage, 15);
+  assert.equal(sPierce.lastClash?.p2Roll.rawDamage, 3);
+  assert.equal(sPierce.lastClash?.shieldOutcome, 'penetrated');
+  assert.equal(sPierce.lastClash?.shieldDefenderSeat, 'p2');
+  assert.equal(sPierce.lastClash?.damageBlocked, 3);
+  assert.equal(sPierce.lastClash?.damageDealt, 12);
+  assert.equal(sPierce.players.p2.hp, 28);
+
+  // Case 3: Heal (Potion + Shield) heals before resolving penetration
+  let sHealPierce = enterBattleReady(30);
+  sHealPierce.players.p2.hp = 10;
+  sHealPierce.players.p1.attacks.push({ code: '4.1', level: 1 }); // 15 Attack on max
+  sHealPierce.players.p1.activeSkills = ['0.0', '4.1'];
+  sHealPierce.players.p2.attacks.push({ code: '1.4', level: 1 }); // Heal +3 & 1D6 Shield
+  sHealPierce.players.p2.activeSkills = ['0.0', '1.4'];
+  sHealPierce = selectPlayerAttack(sHealPierce, 'p1', '4.1');
+  sHealPierce = selectPlayerAttack(sHealPierce, 'p2', '1.4');
+  // P1 = 15, P2 Shield = 5 & Heal +3 -> 10 + 3 = 13 -> takes 15 - 5 = 10 -> P2 ends at 3 HP
+  sHealPierce = resolveSimultaneousClash(sHealPierce, sequenceRng([0.99, 0.99, 0.7]));
+  assert.equal(sHealPierce.lastClash?.p2Hands.healCount, 1);
+  assert.equal(sHealPierce.lastClash?.p2Hands.shieldCount, 1);
+  assert.equal(sHealPierce.lastClash?.p2Hands.healedAmount, 3);
+  assert.equal(sHealPierce.lastClash?.shieldOutcome, 'penetrated');
+  assert.equal(sHealPierce.lastClash?.damageDealt, 10);
+  assert.equal(sHealPierce.players.p2.hp, 3);
+});
+
+test('weighted shop spins make Tier 3-4 strong moves rare while Lucky Clover boosts luck', () => {
+  const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  const luckCounts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  let seed = 1337;
+  const deterministicRng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  for (let i = 0; i < 400; i++) {
+    const roll = rollTriangularShop(catalog.ALL_SHOP_CODES, deterministicRng, {
+      strongMoveRarityBias: 80,
+      tierLuckBoost: 0,
+    });
+    for (const code of roll.offers) {
+      counts[Number(code.split('.')[0])]++;
+    }
+  }
+
+  assert.ok(counts[1] > counts[2], `Expected T1 (${counts[1]}) > T2 (${counts[2]})`);
+  assert.ok(counts[2] > counts[3], `Expected T2 (${counts[2]}) > T3 (${counts[3]})`);
+  assert.ok(counts[1] > counts[4] * 4, `Expected T1 (${counts[1]}) >> T4 (${counts[4]})`);
+
+  let luckSeed = 1337;
+  const luckRng = () => {
+    luckSeed = (luckSeed * 1664525 + 1013904223) >>> 0;
+    return luckSeed / 4294967296;
+  };
+
+  for (let i = 0; i < 400; i++) {
+    const roll = rollTriangularShop(catalog.ALL_SHOP_CODES, luckRng, {
+      strongMoveRarityBias: 80,
+      tierLuckBoost: 0.55,
+    });
+    for (const code of roll.offers) {
+      luckCounts[Number(code.split('.')[0])]++;
+    }
+  }
+
+  const baseStrong = counts[3] + counts[4];
+  const luckStrong = luckCounts[3] + luckCounts[4];
+  assert.ok(luckStrong > baseStrong, `Expected Lucky Clover strong moves (${luckStrong}) > base (${baseStrong})`);
+});
+
+test('equipped Profile Charms apply starting credits, sword/shield roll bonus, and heal bonus', () => {
+  // 1. Gilded Coin: +1 starting credit
+  const gildedMatch = createInitialMatch(DEFAULT_MATCH_CONFIG, 'ai', 'P1', 'AI', 'tactician', 'gilded_coin');
+  assert.equal(gildedMatch.players.p1.credits, DEFAULT_MATCH_CONFIG.startingCredits + 1);
+  assert.equal(gildedMatch.activeCharms?.p1, 'gilded_coin');
+
+  // 2. Crimson Edge: +1 Sword power on Sword Attack
+  let sSword = skipCoinToss(createInitialMatch(DEFAULT_MATCH_CONFIG, 'local', 'P1', 'P2', 'tactician', 'crimson_edge'));
+  sSword = performShopRoll(sSword, sequenceRng([0.0, 0.1, 0.2]));
+  sSword = finishPlayerShop(sSword);
+  sSword = performShopRoll(sSword, sequenceRng([0.3, 0.4, 0.5]));
+  sSword = finishPlayerShop(sSword);
+  // Both select 0.0 Sword; RNG rolls [3, 1] -> P1 gets 3 + 1 (Crimson Edge) = 4
+  sSword = resolveSimultaneousClash(sSword, sequenceRng([0.4, 0.0]));
+  assert.equal(sSword.lastClash?.p1Roll.rawDamage, 4);
+  assert.equal(sSword.lastClash?.p1Roll.flatBonus, 1);
+
+  // 3. Iron Aegis: +1 Shield power + Emerald Vial: +1 Potion Heal
+  let sShield = skipCoinToss(createInitialMatch(DEFAULT_MATCH_CONFIG, 'local', 'P1', 'P2', 'tactician', 'iron_aegis'));
+  sShield = performShopRoll(sShield, sequenceRng([0.0, 0.1, 0.2]));
+  sShield = finishPlayerShop(sShield);
+  sShield = performShopRoll(sShield, sequenceRng([0.3, 0.4, 0.5]));
+  sShield = finishPlayerShop(sShield);
+  sShield.players.p1.attacks.push({ code: '1.2', level: 1 });
+  sShield.players.p1.activeSkills = ['0.0', '1.2'];
+  sShield = selectPlayerAttack(sShield, 'p1', '1.2');
+  sShield = resolveSimultaneousClash(sShield, sequenceRng([0.4, 0.0]));
+  assert.equal(sShield.lastClash?.p1Roll.rawDamage, 4);
+  assert.equal(sShield.lastClash?.p1Roll.flatBonus, 1);
+
+  let sHeal = skipCoinToss(createInitialMatch(DEFAULT_MATCH_CONFIG, 'local', 'P1', 'P2', 'tactician', 'emerald_vial'));
+  sHeal = performShopRoll(sHeal, sequenceRng([0.0, 0.1, 0.2]));
+  sHeal = finishPlayerShop(sHeal);
+  sHeal = performShopRoll(sHeal, sequenceRng([0.3, 0.4, 0.5]));
+  sHeal = finishPlayerShop(sHeal);
+  sHeal.players.p1.attacks.push({ code: '1.4', level: 1 });
+  sHeal.players.p1.activeSkills = ['0.0', '1.4'];
+  sHeal.players.p1.hp = 20;
+  sHeal = selectPlayerAttack(sHeal, 'p1', '1.4');
+  // 1.4 heals 3 + 1 (Emerald Vial) = 4 -> 20 + 4 = 24
+  sHeal = resolveSimultaneousClash(sHeal, sequenceRng([0.9, 0.0]));
+  assert.equal(sHeal.lastClash?.p1Hands.healedAmount, 4);
+  assert.equal(sHeal.players.p1.hp, 24);
+});
+
+
 

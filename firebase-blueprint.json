@@ -194,8 +194,18 @@
         },
         "avatarId": {
           "type": "string",
-          "enum": ["crown", "sword", "shield", "flame", "dice", "phoenix", "titan", "wolf"],
+          "enum": ["crown", "sword", "shield", "flame", "dice", "phoenix", "titan", "wolf", "cyber", "sovereign"],
           "description": "Emblem icon identifier."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["player", "kid", "vip", "moderator", "operator", "admin"],
+          "description": "Arena game role granting combat/moderation powers, strictly assigned by Admin."
+        },
+        "nameStyle": {
+          "type": "string",
+          "enum": ["default", "gold", "emerald", "crimson", "violet", "cyber", "royal"],
+          "description": "Custom display name color/gradient style."
         },
         "accountType": {
           "type": "string",
@@ -234,6 +244,15 @@
         "unlockedBadges": {
           "type": "array",
           "description": "List of unlocked badge IDs (max 20)."
+        },
+        "unlockedCharms": {
+          "type": "array",
+          "description": "List of unlocked profile charm IDs (max 12)."
+        },
+        "equippedCharmId": {
+          "type": ["string", "null"],
+          "maxLength": 40,
+          "description": "Currently equipped profile charm ID or null."
         },
         "isBanned": {
           "type": "boolean",
@@ -373,6 +392,9 @@
         "defaultStartingCredits": { "type": "number" },
         "defaultCreditsPerTurn": { "type": "number" },
         "defaultTargetWins": { "type": "number" },
+        "charmsEnabled": { "type": "boolean" },
+        "charmDropRatePct": { "type": "number" },
+        "strongMoveRarityBias": { "type": "number" },
         "updatedBy": { "type": "string", "maxLength": 80 },
         "updatedAtMs": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -385,6 +407,9 @@
         "defaultStartingCredits",
         "defaultCreditsPerTurn",
         "defaultTargetWins",
+        "charmsEnabled",
+        "charmDropRatePct",
+        "strongMoveRarityBias",
         "updatedBy",
         "updatedAtMs",
         "updatedAt"

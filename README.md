@@ -1,4 +1,4 @@
-# Apex Dice: Tri-Shop Arena
+# Triad Dice: Clash Arena
 
 Two-player tabletop dice combat arena featuring a 3D cricket coin toss, triangular shop die rolls, decimal actions (`1.1`–`4.5`), career K/D & MMR tracking, turn-wise animated Stickman Clash Arena, real-time Firebase online multiplayer rooms, and an Admin Control Panel.
 

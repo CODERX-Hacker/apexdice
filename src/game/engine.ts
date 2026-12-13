@@ -7,6 +7,7 @@ import {
   ROUND_MODIFIERS,
   STARTER_CODES,
 } from './catalog';
+import { getCharmSpec, getRoleSpec, sanitizeRole } from './profileStats';
 import {
   AiDifficulty,
   AttackLevel,
@@ -67,8 +68,9 @@ export function isStarterCode(code: string): boolean {
 }
 
 export function getHandStanceLabel(leftKind: HandItemKind, rightKind: HandItemKind): string {
-  if (rightKind === 'heal' || leftKind === 'heal') return 'Attack + Heal';
-  return 'Sword Clash';
+  if (leftKind === 'heal' || rightKind === 'heal') return 'Potion + Shield';
+  if (leftKind === 'shield' || rightKind === 'shield') return 'Shield Block';
+  return 'Sword Attack';
 }
 
 /**
@@ -167,10 +169,30 @@ export function createInitialMatch(
   p1Name = 'Player 1',
   p2Name = mode === 'ai' ? 'Robot AI' : mode === 'demo' ? 'Sparring Bot' : 'Player 2',
   aiDifficulty: AiDifficulty = 'tactician',
+  p1CharmId: string | null = null,
+  p1RoleId: string | null = null,
 ): GameState {
   const config = sanitizeMatchConfig(rawConfig);
+  const p1Charm = getCharmSpec(p1CharmId);
+  const p1Role = p1RoleId ? getRoleSpec(p1RoleId) : null;
   const p1 = createFreshPlayer('p1', p1Name, config, 0);
+  if (p1Charm && p1Charm.bonusStartingCredits > 0) {
+    p1.credits = Math.min(200, p1.credits + p1Charm.bonusStartingCredits);
+  }
+  if (p1Role) {
+    if (p1Role.bonusStartingCredits > 0) {
+      p1.credits = Math.min(200, p1.credits + p1Role.bonusStartingCredits);
+    }
+    if (p1Role.bonusMaxHp > 0) {
+      p1.maxHp = Math.min(250, p1.maxHp + p1Role.bonusMaxHp);
+      p1.hp = p1.maxHp;
+    }
+  }
   const p2 = createFreshPlayer('p2', p2Name, config, 0);
+
+  const bonusSummary: string[] = [];
+  if (p1Role && p1Role.id !== 'player') bonusSummary.push(`${p1Role.label} (${p1Role.powerSummary})`);
+  if (p1Charm) bonusSummary.push(`${p1Charm.name} (${p1Charm.shortPerk})`);
 
   return {
     mode,
@@ -201,6 +223,8 @@ export function createInitialMatch(
     readyForClash: { p1: false, p2: false },
     clashRollSeat: 'p1',
     clashRolls: { p1: null, p2: null },
+    activeCharms: { p1: p1Charm ? p1Charm.id : null, p2: null },
+    activeRoles: { p1: p1Role ? sanitizeRole(p1Role.id) : null, p2: null },
     lastClash: null,
     lastActionSummary: `Match Coin Toss — ${p1.name} calls Heads or Tails and clicks Toss Coin!`,
     roundWinner: null,
@@ -222,7 +246,9 @@ export function createInitialMatch(
         turn: 1,
         actor: 'p1',
         kind: 'system',
-        text: `Match started · First to ${config.targetWins} KOs · ${config.maxHealth} HP · Coin Toss decides first advantage!`,
+        text: `Match started · First to ${config.targetWins} KOs · ${config.maxHealth} HP${
+          bonusSummary.length ? ` · ${bonusSummary.join(' · ')}` : ''
+        } · Coin Toss decides first advantage!`,
       },
     ],
   };
@@ -319,7 +345,47 @@ export function claimTossReward(state: GameState, reward: TossReward): GameState
   };
 }
 
-export function rollTriangularShop(enabledCodes: string[], rng: Rng = Math.random): TriangularShopRoll {
+export interface ShopSpinOptions {
+  strongMoveRarityBias?: number;
+  tierLuckBoost?: number;
+}
+
+export function pickWeightedTier(
+  availableTiers: number[],
+  options: ShopSpinOptions = {},
+  rng: Rng = Math.random,
+): number {
+  const unique = Array.from(new Set(availableTiers)).sort((a, b) => a - b);
+  if (unique.length === 0) return 1;
+  if (unique.length === 1) return unique[0];
+
+  const bias = Math.max(0, Math.min(100, options.strongMoveRarityBias ?? 70));
+  const t = bias / 100;
+  const luck = Math.max(0, Math.min(1.5, options.tierLuckBoost ?? 0));
+
+  // Interpolate between Uniform (bias 0) and Strongly Tiered (bias 100: T1 60 / T2 28 / T3 9 / T4 3)
+  const baseWeightByTier: Record<number, number> = {
+    1: 25 + 35 * t,
+    2: 25 + 3 * t,
+    3: (25 - 16 * t) * (1 + luck),
+    4: (25 - 22 * t) * (1 + luck),
+  };
+
+  const weights = unique.map((tier) => Math.max(0.5, baseWeightByTier[tier] ?? 10));
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+  let cursor = rng() * totalWeight;
+  for (let i = 0; i < unique.length; i++) {
+    cursor -= weights[i];
+    if (cursor <= 0) return unique[i];
+  }
+  return unique[unique.length - 1];
+}
+
+export function rollTriangularShop(
+  enabledCodes: string[],
+  rng: Rng = Math.random,
+  options: ShopSpinOptions = {},
+): TriangularShopRoll {
   const pool = enabledCodes.length >= 3 ? [...enabledCodes] : [...ALL_SHOP_CODES];
   const offers: string[] = [];
   const spins: number[] = [];
@@ -327,7 +393,11 @@ export function rollTriangularShop(enabledCodes: string[], rng: Rng = Math.rando
   for (let i = 0; i < 3; i++) {
     const remaining = pool.filter((code) => !offers.includes(code));
     const candidates = remaining.length > 0 ? remaining : pool;
-    const chosenCode = candidates[Math.floor(rng() * candidates.length)];
+    const availableTiers = Array.from(new Set(candidates.map((c) => Number(c.split('.')[0]))));
+    const chosenTier = pickWeightedTier(availableTiers, options, rng);
+    const tierPool = candidates.filter((c) => Number(c.split('.')[0]) === chosenTier);
+    const finalPool = tierPool.length > 0 ? tierPool : candidates;
+    const chosenCode = finalPool[Math.floor(rng() * finalPool.length)];
     const [tierStr, variantStr] = chosenCode.split('.');
     spins.push(Number(tierStr), Number(variantStr));
     offers.push(chosenCode);
@@ -336,7 +406,11 @@ export function rollTriangularShop(enabledCodes: string[], rng: Rng = Math.rando
   return { spins, offers };
 }
 
-export function performSingleShopSpin(state: GameState, rng: Rng = Math.random): GameState {
+export function performSingleShopSpin(
+  state: GameState,
+  rng: Rng = Math.random,
+  options: ShopSpinOptions = {},
+): GameState {
   if (state.phase !== 'shop_roll' || state.shopSpins.length >= 6) return state;
 
   const pool = state.config.enabledCodes.length >= 3 ? [...state.config.enabledCodes] : [...ALL_SHOP_CODES];
@@ -348,7 +422,12 @@ export function performSingleShopSpin(state: GameState, rng: Rng = Math.random):
 
   if (isTierSpin) {
     const availableTiers = Array.from(new Set(candidates.map((c) => Number(c.split('.')[0]))));
-    const tierDigit = availableTiers[Math.floor(rng() * availableTiers.length)];
+    const seatCharm = getCharmSpec(state.activeCharms?.[state.turnSeat]);
+    const effectiveOptions: ShopSpinOptions = {
+      strongMoveRarityBias: options.strongMoveRarityBias,
+      tierLuckBoost: options.tierLuckBoost ?? seatCharm?.tierLuckBoost ?? 0,
+    };
+    const tierDigit = pickWeightedTier(availableTiers, effectiveOptions, rng);
     const nextSpins = [...state.shopSpins, tierDigit];
     const offerIdx = Math.floor(state.shopSpins.length / 2) + 1;
     return {
@@ -402,16 +481,24 @@ export function performSingleShopSpin(state: GameState, rng: Rng = Math.random):
   };
 }
 
-export function performShopRoll(state: GameState, rng: Rng = Math.random): GameState {
+export function performShopRoll(
+  state: GameState,
+  rng: Rng = Math.random,
+  options: ShopSpinOptions = {},
+): GameState {
   if (state.phase !== 'shop_roll') return state;
   let cur = state;
   while (cur.phase === 'shop_roll' && cur.shopSpins.length < 6) {
-    cur = performSingleShopSpin(cur, rng);
+    cur = performSingleShopSpin(cur, rng, options);
   }
   return cur;
 }
 
-export function rerollShopOffers(state: GameState, rng: Rng = Math.random): GameState {
+export function rerollShopOffers(
+  state: GameState,
+  rng: Rng = Math.random,
+  options: ShopSpinOptions = {},
+): GameState {
   if (state.phase !== 'shop_buy') return state;
   const seat = state.turnSeat;
   const player = state.players[seat];
@@ -432,7 +519,7 @@ export function rerollShopOffers(state: GameState, rng: Rng = Math.random): Game
     purchasedOffersThisTurn: [],
   };
 
-  const rolled = performShopRoll(resetForRoll, rng);
+  const rolled = performShopRoll(resetForRoll, rng, options);
   return {
     ...rolled,
     lastActionSummary: `${player.name} re-rolled the Shop (1 CR) → Fresh options: ${rolled.shopOffers.join(', ')}`,
@@ -950,11 +1037,21 @@ export function finalizeClashFromRolls(
   const p2Owned = p2.attacks.find((a) => a.code === p2Roll.attackCode) ?? p2.attacks[0];
   const p1Spec = getAttackSpec(p1Owned.code);
   const p2Spec = getAttackSpec(p2Owned.code);
+  const p1LvSpec = p1Spec.levels[Math.min(MAX_ATTACK_LEVEL, p1Owned.level) - 1];
+  const p2LvSpec = p2Spec.levels[Math.min(MAX_ATTACK_LEVEL, p2Owned.level) - 1];
+
+  const p1IsSword = p1Spec.handKind === 'sword';
+  const p2IsSword = p2Spec.handKind === 'sword';
+  const p1IsDefend = p1Spec.handKind === 'shield' || p1Spec.handKind === 'heal';
+  const p2IsDefend = p2Spec.handKind === 'shield' || p2Spec.handKind === 'heal';
 
   const diff = Math.abs(p1Roll.rawDamage - p2Roll.rawDamage);
   let winnerSeat: SeatId | 'tie' = 'tie';
   let isSwordTie = false;
+  let shieldOutcome: 'none' | 'blocked' | 'penetrated' = 'none';
+  let shieldDefenderSeat: SeatId | null = null;
   let damageDealt = 0;
+  let damageBlocked = 0;
   let streakBonusApplied = 0;
   let modifierBonusApplied = 0;
 
@@ -968,66 +1065,191 @@ export function finalizeClashFromRolls(
   let p1HpLost = 0;
   let p2HpLost = 0;
 
+  // Heal potion activates immediately when a player selects a 'heal' skill (Potion + Shield)
+  const p1Charm = getCharmSpec(state.activeCharms?.p1);
+  const p2Charm = getCharmSpec(state.activeCharms?.p2);
+  const p1Role = state.activeRoles?.p1 ? getRoleSpec(state.activeRoles.p1) : null;
+  const p2Role = state.activeRoles?.p2 ? getRoleSpec(state.activeRoles.p2) : null;
+  if (p1Spec.handKind === 'heal') {
+    const rawHeal =
+      (p1LvSpec.healFlat ?? 0) + (p1Charm?.healPowerBonus ?? 0) + (p1Role?.healPowerBonus ?? 0);
+    const before = p1Hp;
+    p1Hp = Math.min(p1.maxHp, p1Hp + rawHeal);
+    p1Healed += p1Hp - before;
+  }
+  if (p2Spec.handKind === 'heal') {
+    const rawHeal =
+      (p2LvSpec.healFlat ?? 0) + (p2Charm?.healPowerBonus ?? 0) + (p2Role?.healPowerBonus ?? 0);
+    const before = p2Hp;
+    p2Hp = Math.min(p2.maxHp, p2Hp + rawHeal);
+    p2Healed += p2Hp - before;
+  }
+
   const goldenBonus = state.roundModifier === 'golden_clash' ? 1 : 0;
   const p1Credits = Math.min(200, p1.credits + p1Roll.creditsGained + goldenBonus);
   const p2Credits = Math.min(200, p2.credits + p2Roll.creditsGained + goldenBonus);
 
   let summary = '';
 
-  if (diff <= 1) {
-    winnerSeat = 'tie';
-    isSwordTie = true;
-    damageDealt = 0;
-    summary = `Clash Parried! ${p1.name} rolled ${p1Roll.rawDamage} vs ${p2.name} rolled ${p2Roll.rawDamage} (diff ${diff} < 2) → No damage!`;
-  } else if (p1Roll.rawDamage > p2Roll.rawDamage) {
-    winnerSeat = 'p1';
-    p1Streak = p1.streak + 1;
-    p2Streak = 0;
-    streakBonusApplied = p1Streak >= 3 ? 2 : p1Streak === 2 ? 1 : 0;
-    modifierBonusApplied = state.roundModifier === 'power_surge' ? 2 : 0;
+  if (p1IsSword && p2IsSword) {
+    // Classic Sword vs Sword: diff <= 1 = Parry Tie, diff >= 2 = Higher Sword Hits
+    if (diff <= 1) {
+      winnerSeat = 'tie';
+      isSwordTie = true;
+      damageDealt = 0;
+      summary = `Clash Parried! ${p1.name} rolled ${p1Roll.rawDamage} vs ${p2.name} rolled ${p2Roll.rawDamage} (diff ${diff} < 2) → No damage!`;
+    } else if (p1Roll.rawDamage > p2Roll.rawDamage) {
+      winnerSeat = 'p1';
+      p1Streak = p1.streak + 1;
+      p2Streak = 0;
+      streakBonusApplied = p1Streak >= 3 ? 2 : p1Streak === 2 ? 1 : 0;
+      modifierBonusApplied = state.roundModifier === 'power_surge' ? 2 : 0;
 
-    damageDealt = Math.max(0, p1Roll.rawDamage + streakBonusApplied + modifierBonusApplied);
-    p2Hp = Math.max(0, p2Hp - damageDealt);
-    p2HpLost = damageDealt;
+      damageDealt = Math.max(0, p1Roll.rawDamage + streakBonusApplied + modifierBonusApplied);
+      p2Hp = Math.max(0, p2Hp - damageDealt);
+      p2HpLost = damageDealt;
 
-    const p1Lv = p1Spec.levels[Math.min(MAX_ATTACK_LEVEL, p1Owned.level) - 1];
-    const vampHeal = state.roundModifier === 'vampiric' ? 2 : 0;
-    const rawHeal = (p1Lv.healFlat ?? 0) + (p1Lv.lifestealHalf ? Math.floor(damageDealt / 2) : 0) + vampHeal;
-    const beforeHeal = p1Hp;
-    p1Hp = Math.min(p1.maxHp, p1Hp + rawHeal);
-    p1Healed = p1Hp - beforeHeal;
+      const vampHeal = state.roundModifier === 'vampiric' ? 2 : 0;
+      const rawExtraHeal = (p1LvSpec.healFlat ?? 0) + (p1LvSpec.lifestealHalf ? Math.floor(damageDealt / 2) : 0) + vampHeal;
+      const beforeHeal = p1Hp;
+      p1Hp = Math.min(p1.maxHp, p1Hp + rawExtraHeal);
+      p1Healed += p1Hp - beforeHeal;
 
-    const extras: string[] = [];
-    if (streakBonusApplied > 0) extras.push(`+${streakBonusApplied} Streak`);
-    if (modifierBonusApplied > 0) extras.push(`+${modifierBonusApplied} Surge`);
-    if (p1Healed > 0) extras.push(`+${p1Healed} HP healed`);
-    summary = `${p1.name} wins clash (${p1Roll.rawDamage} vs ${p2Roll.rawDamage}) → Deals ${damageDealt} DMG to ${p2.name}${extras.length ? ` (${extras.join(', ')})` : ''}!`;
+      const extras: string[] = [];
+      if (streakBonusApplied > 0) extras.push(`+${streakBonusApplied} Streak`);
+      if (modifierBonusApplied > 0) extras.push(`+${modifierBonusApplied} Surge`);
+      if (p1Healed > 0) extras.push(`+${p1Healed} HP healed`);
+      summary = `${p1.name} wins clash (${p1Roll.rawDamage} vs ${p2Roll.rawDamage}) → Deals ${damageDealt} DMG to ${p2.name}${extras.length ? ` (${extras.join(', ')})` : ''}!`;
+    } else {
+      winnerSeat = 'p2';
+      p2Streak = p2.streak + 1;
+      p1Streak = 0;
+      streakBonusApplied = p2Streak >= 3 ? 2 : p2Streak === 2 ? 1 : 0;
+      modifierBonusApplied = state.roundModifier === 'power_surge' ? 2 : 0;
+
+      damageDealt = Math.max(0, p2Roll.rawDamage + streakBonusApplied + modifierBonusApplied);
+      p1Hp = Math.max(0, p1Hp - damageDealt);
+      p1HpLost = damageDealt;
+
+      const vampHeal = state.roundModifier === 'vampiric' ? 2 : 0;
+      const rawExtraHeal = (p2LvSpec.healFlat ?? 0) + (p2LvSpec.lifestealHalf ? Math.floor(damageDealt / 2) : 0) + vampHeal;
+      const beforeHeal = p2Hp;
+      p2Hp = Math.min(p2.maxHp, p2Hp + rawExtraHeal);
+      p2Healed += p2Hp - beforeHeal;
+
+      const extras: string[] = [];
+      if (streakBonusApplied > 0) extras.push(`+${streakBonusApplied} Streak`);
+      if (modifierBonusApplied > 0) extras.push(`+${modifierBonusApplied} Surge`);
+      if (p2Healed > 0) extras.push(`+${p2Healed} HP healed`);
+      summary = `${p2.name} wins clash (${p2Roll.rawDamage} vs ${p1Roll.rawDamage}) → Deals ${damageDealt} DMG to ${p1.name}${extras.length ? ` (${extras.join(', ')})` : ''}!`;
+    }
+  } else if ((p1IsSword && p2IsDefend) || (p2IsSword && p1IsDefend)) {
+    // Sword Attack vs Shield Block or Potion + Shield
+    const atkSeat: SeatId = p1IsSword ? 'p1' : 'p2';
+    const defSeat: SeatId = atkSeat === 'p1' ? 'p2' : 'p1';
+    const atkPlayer = atkSeat === 'p1' ? p1 : p2;
+    const defPlayer = defSeat === 'p1' ? p1 : p2;
+    const atkRoll = atkSeat === 'p1' ? p1Roll : p2Roll;
+    const defRoll = defSeat === 'p1' ? p1Roll : p2Roll;
+    const atkLvSpec = atkSeat === 'p1' ? p1LvSpec : p2LvSpec;
+
+    const atkPower = atkRoll.rawDamage;
+    const defShield = defRoll.rawDamage;
+    shieldDefenderSeat = defSeat;
+
+    if (atkPower <= defShield) {
+      // Shield Blocks completely! Sword hits shield and falls cleanly
+      shieldOutcome = 'blocked';
+      winnerSeat = defSeat;
+      damageDealt = 0;
+      damageBlocked = atkPower;
+
+      if (defSeat === 'p1') {
+        p1Streak = p1.streak + 1;
+        p2Streak = 0;
+        if (state.roundModifier === 'vampiric') {
+          const before = p1Hp;
+          p1Hp = Math.min(p1.maxHp, p1Hp + 2);
+          p1Healed += p1Hp - before;
+        }
+      } else {
+        p2Streak = p2.streak + 1;
+        p1Streak = 0;
+        if (state.roundModifier === 'vampiric') {
+          const before = p2Hp;
+          p2Hp = Math.min(p2.maxHp, p2Hp + 2);
+          p2Healed += p2Hp - before;
+        }
+      }
+
+      const healNote =
+        (defSeat === 'p1' ? p1Healed : p2Healed) > 0
+          ? ` (+${defSeat === 'p1' ? p1Healed : p2Healed} HP healed)`
+          : '';
+      summary = `${defPlayer.name}'s Shield blocked ${atkPlayer.name}'s Sword (${atkPower} ≤ ${defShield}) → 0 DMG!${healNote}`;
+    } else {
+      // Attack > Shield -> Shield Penetrated! Sword breaks through and hits defender
+      shieldOutcome = 'penetrated';
+      winnerSeat = atkSeat;
+      damageBlocked = defShield;
+
+      if (atkSeat === 'p1') {
+        p1Streak = p1.streak + 1;
+        p2Streak = 0;
+        streakBonusApplied = p1Streak >= 3 ? 2 : p1Streak === 2 ? 1 : 0;
+      } else {
+        p2Streak = p2.streak + 1;
+        p1Streak = 0;
+        streakBonusApplied = p2Streak >= 3 ? 2 : p2Streak === 2 ? 1 : 0;
+      }
+      modifierBonusApplied = state.roundModifier === 'power_surge' ? 2 : 0;
+
+      damageDealt = Math.max(1, atkPower - defShield + streakBonusApplied + modifierBonusApplied);
+      if (defSeat === 'p1') {
+        p1Hp = Math.max(0, p1Hp - damageDealt);
+        p1HpLost = damageDealt;
+      } else {
+        p2Hp = Math.max(0, p2Hp - damageDealt);
+        p2HpLost = damageDealt;
+      }
+
+      const vampHeal = state.roundModifier === 'vampiric' ? 2 : 0;
+      const atkExtraHeal = (atkLvSpec.lifestealHalf ? Math.floor(damageDealt / 2) : 0) + vampHeal;
+      if (atkExtraHeal > 0) {
+        if (atkSeat === 'p1') {
+          const before = p1Hp;
+          p1Hp = Math.min(p1.maxHp, p1Hp + atkExtraHeal);
+          p1Healed += p1Hp - before;
+        } else {
+          const before = p2Hp;
+          p2Hp = Math.min(p2.maxHp, p2Hp + atkExtraHeal);
+          p2Healed += p2Hp - before;
+        }
+      }
+
+      const extras: string[] = [`${defShield} blocked`];
+      if (streakBonusApplied > 0) extras.push(`+${streakBonusApplied} Streak`);
+      if (modifierBonusApplied > 0) extras.push(`+${modifierBonusApplied} Surge`);
+      const defHealNote =
+        (defSeat === 'p1' ? p1Healed : p2Healed) > 0
+          ? `, ${defPlayer.name} +${defSeat === 'p1' ? p1Healed : p2Healed} HP`
+          : '';
+      summary = `${atkPlayer.name} pierced ${defPlayer.name}'s Shield (${atkPower} vs ${defShield}) → ${damageDealt} DMG (${extras.join(', ')}${defHealNote})!`;
+    }
   } else {
-    winnerSeat = 'p2';
-    p2Streak = p2.streak + 1;
-    p1Streak = 0;
-    streakBonusApplied = p2Streak >= 3 ? 2 : p2Streak === 2 ? 1 : 0;
-    modifierBonusApplied = state.roundModifier === 'power_surge' ? 2 : 0;
-
-    damageDealt = Math.max(0, p2Roll.rawDamage + streakBonusApplied + modifierBonusApplied);
-    p1Hp = Math.max(0, p1Hp - damageDealt);
-    p1HpLost = damageDealt;
-
-    const p2Lv = p2Spec.levels[Math.min(MAX_ATTACK_LEVEL, p2Owned.level) - 1];
-    const vampHeal = state.roundModifier === 'vampiric' ? 2 : 0;
-    const rawHeal = (p2Lv.healFlat ?? 0) + (p2Lv.lifestealHalf ? Math.floor(damageDealt / 2) : 0) + vampHeal;
-    const beforeHeal = p2Hp;
-    p2Hp = Math.min(p2.maxHp, p2Hp + rawHeal);
-    p2Healed = p2Hp - beforeHeal;
-
-    const extras: string[] = [];
-    if (streakBonusApplied > 0) extras.push(`+${streakBonusApplied} Streak`);
-    if (modifierBonusApplied > 0) extras.push(`+${modifierBonusApplied} Surge`);
-    if (p2Healed > 0) extras.push(`+${p2Healed} HP healed`);
-    summary = `${p2.name} wins clash (${p2Roll.rawDamage} vs ${p1Roll.rawDamage}) → Deals ${damageDealt} DMG to ${p1.name}${extras.length ? ` (${extras.join(', ')})` : ''}!`;
+    // Both players used Shield Block or Heal Potion + Shield (no swords thrown)
+    winnerSeat = 'tie';
+    isSwordTie = false;
+    shieldOutcome = 'none';
+    shieldDefenderSeat = null;
+    damageDealt = 0;
+    damageBlocked = 0;
+    const healNotes: string[] = [];
+    if (p1Healed > 0) healNotes.push(`${p1.name} +${p1Healed} HP`);
+    if (p2Healed > 0) healNotes.push(`${p2.name} +${p2Healed} HP`);
+    summary = `Defensive Standoff (${p1.name} ${p1Spec.name} vs ${p2.name} ${p2Spec.name}) → No swords thrown${healNotes.length ? ` (${healNotes.join(', ')})` : ''}!`;
   }
 
-  // Visual hand snapshot for the Stick-Figure Clash Arena (single chosen action -> Sword + optional Heal off-hand)
   const makeSnapshot = (
     code: string,
     specName: string,
@@ -1035,26 +1257,28 @@ export function finalizeClashFromRolls(
     handKind: HandItemKind,
     diceValue: number,
     healedAmount: number,
+    shieldBlockedAmount: number,
     hpLost: number,
   ): HandClashSnapshot => {
-    const offHand: HandItemKind = handKind === 'heal' || healedAmount > 0 ? 'heal' : 'sword';
+    const leftKind: HandItemKind =
+      handKind === 'heal' ? 'heal' : handKind === 'shield' ? 'shield' : 'sword';
+    const rightKind: HandItemKind = handKind === 'sword' ? 'sword' : 'shield';
     return {
       leftCode: code,
       rightCode: code,
-      leftKind: 'sword',
-      rightKind: offHand,
-      swordCount: 1,
-      healCount: offHand === 'heal' ? 1 : 0,
+      leftKind,
+      rightKind,
+      swordCount: handKind === 'sword' ? 1 : 0,
+      shieldCount: handKind === 'shield' || handKind === 'heal' ? 1 : 0,
+      healCount: handKind === 'heal' ? 1 : 0,
       stanceLabel: `${code} ${specName} (${formulaLabel})`,
       diceValue,
       healedAmount,
+      shieldBlockedAmount,
       damageTakenTotal: hpLost,
       hpLost,
     };
   };
-
-  const p1LvSpec = p1Spec.levels[Math.min(MAX_ATTACK_LEVEL, p1Owned.level) - 1];
-  const p2LvSpec = p2Spec.levels[Math.min(MAX_ATTACK_LEVEL, p2Owned.level) - 1];
 
   const p1Hands = makeSnapshot(
     p1Owned.code,
@@ -1063,6 +1287,7 @@ export function finalizeClashFromRolls(
     p1Spec.handKind,
     p1Roll.rawDamage,
     p1Healed,
+    shieldDefenderSeat === 'p1' ? damageBlocked : 0,
     p1HpLost,
   );
   const p2Hands = makeSnapshot(
@@ -1072,6 +1297,7 @@ export function finalizeClashFromRolls(
     p2Spec.handKind,
     p2Roll.rawDamage,
     p2Healed,
+    shieldDefenderSeat === 'p2' ? damageBlocked : 0,
     p2HpLost,
   );
 
@@ -1113,7 +1339,7 @@ export function finalizeClashFromRolls(
     clashesWon: prevSeatP1.clashesWon + (winnerSeat === 'p1' ? 1 : 0),
     clashesParried: prevSeatP1.clashesParried + (winnerSeat === 'tie' ? 1 : 0),
     damageDealt: prevSeatP1.damageDealt + (winnerSeat === 'p1' ? damageDealt : 0),
-    damageBlocked: 0,
+    damageBlocked: prevSeatP1.damageBlocked + (shieldDefenderSeat === 'p1' ? damageBlocked : 0),
     healed: prevSeatP1.healed + p1Healed,
     biggestRoll: Math.max(prevSeatP1.biggestRoll, p1Roll.rawDamage),
     skillCounts: nextP1SkillCounts,
@@ -1123,7 +1349,7 @@ export function finalizeClashFromRolls(
     clashesWon: prevSeatP2.clashesWon + (winnerSeat === 'p2' ? 1 : 0),
     clashesParried: prevSeatP2.clashesParried + (winnerSeat === 'tie' ? 1 : 0),
     damageDealt: prevSeatP2.damageDealt + (winnerSeat === 'p2' ? damageDealt : 0),
-    damageBlocked: 0,
+    damageBlocked: prevSeatP2.damageBlocked + (shieldDefenderSeat === 'p2' ? damageBlocked : 0),
     healed: prevSeatP2.healed + p2Healed,
     biggestRoll: Math.max(prevSeatP2.biggestRoll, p2Roll.rawDamage),
     skillCounts: nextP2SkillCounts,
@@ -1137,7 +1363,10 @@ export function finalizeClashFromRolls(
     difference: diff,
     winnerSeat,
     isSwordTie,
+    shieldOutcome,
+    shieldDefenderSeat,
     damageDealt,
+    damageBlocked,
     streakBonusApplied,
     modifierBonusApplied,
     summary,
@@ -1227,6 +1456,16 @@ export function finalizeClashFromRolls(
   };
 }
 
+function getCharmRollFlatBonus(state: GameState, seat: SeatId, handKind: HandItemKind): number {
+  const charm = getCharmSpec(state.activeCharms?.[seat]);
+  const roleId = state.activeRoles?.[seat];
+  const role = roleId ? getRoleSpec(roleId) : null;
+  if (handKind === 'sword') {
+    return (charm?.swordPowerBonus ?? 0) + (role?.attackPowerBonus ?? 0);
+  }
+  return (charm?.shieldPowerBonus ?? 0) + (role?.shieldPowerBonus ?? 0);
+}
+
 export function resolveSimultaneousClash(
   state: GameState,
   rng: Rng = Math.random,
@@ -1241,10 +1480,24 @@ export function resolveSimultaneousClash(
     : p2.activeSkills[0] ?? '0.0';
   const p1Owned = p1.attacks.find((a) => a.code === p1Code) ?? p1.attacks[0];
   const p2Owned = p2.attacks.find((a) => a.code === p2Code) ?? p2.attacks[0];
+  const p1Spec = getAttackSpec(p1Owned.code);
+  const p2Spec = getAttackSpec(p2Owned.code);
 
   const overchargeBonus = state.roundModifier === 'overcharge' ? 1 : 0;
-  const p1Roll = resolveAttackRoll('p1', p1Owned.code, p1Owned.level, rng, overchargeBonus);
-  const p2Roll = resolveAttackRoll('p2', p2Owned.code, p2Owned.level, rng, overchargeBonus);
+  const p1Roll = resolveAttackRoll(
+    'p1',
+    p1Owned.code,
+    p1Owned.level,
+    rng,
+    overchargeBonus + getCharmRollFlatBonus(state, 'p1', p1Spec.handKind),
+  );
+  const p2Roll = resolveAttackRoll(
+    'p2',
+    p2Owned.code,
+    p2Owned.level,
+    rng,
+    overchargeBonus + getCharmRollFlatBonus(state, 'p2', p2Spec.handKind),
+  );
 
   return finalizeClashFromRolls(state, p1Roll, p2Roll);
 }
@@ -1265,7 +1518,8 @@ export function rollPlayerClashDice(
 
   const info = getSkillRollInfo(state, seat);
   const overchargeBonus = state.roundModifier === 'overcharge' ? 1 : 0;
-  const roll = resolveAttackRoll(seat, info.code, info.level, rng, overchargeBonus);
+  const charmBonus = getCharmRollFlatBonus(state, seat, info.handKind);
+  const roll = resolveAttackRoll(seat, info.code, info.level, rng, overchargeBonus + charmBonus);
 
   const nextRolls: Record<SeatId, DiceRollOutcome | null> = {
     ...state.clashRolls,
@@ -1362,7 +1616,11 @@ export function startNextRound(state: GameState, rng: Rng = Math.random): GameSt
   const chosenMod: RoundModifierId =
     specialMods[Math.floor(rng() * specialMods.length)]?.id ?? 'power_surge';
   const modSpec = getRoundModifier(chosenMod);
-  const roundMaxHp = state.config.maxHealth + (chosenMod === 'fortified' ? 5 : 0);
+  const baseRoundMaxHp = state.config.maxHealth + (chosenMod === 'fortified' ? 5 : 0);
+  const p1RoleSpec = state.activeRoles?.p1 ? getRoleSpec(state.activeRoles.p1) : null;
+  const p2RoleSpec = state.activeRoles?.p2 ? getRoleSpec(state.activeRoles.p2) : null;
+  const p1RoundMaxHp = Math.min(250, baseRoundMaxHp + (p1RoleSpec?.bonusMaxHp ?? 0));
+  const p2RoundMaxHp = Math.min(250, baseRoundMaxHp + (p2RoleSpec?.bonusMaxHp ?? 0));
 
   const p1Bonus = state.config.creditsPerTurn + (loserSeat === 'p1' ? 1 : 0);
   const p2Bonus = state.config.creditsPerTurn + (loserSeat === 'p2' ? 1 : 0);
@@ -1372,8 +1630,8 @@ export function startNextRound(state: GameState, rng: Rng = Math.random): GameSt
 
   const p1: PlayerState = {
     ...state.players.p1,
-    hp: roundMaxHp,
-    maxHp: roundMaxHp,
+    hp: p1RoundMaxHp,
+    maxHp: p1RoundMaxHp,
     poison: 0,
     streak: 0,
     credits: Math.min(200, state.players.p1.credits + p1Bonus),
@@ -1381,8 +1639,8 @@ export function startNextRound(state: GameState, rng: Rng = Math.random): GameSt
   };
   const p2: PlayerState = {
     ...state.players.p2,
-    hp: roundMaxHp,
-    maxHp: roundMaxHp,
+    hp: p2RoundMaxHp,
+    maxHp: p2RoundMaxHp,
     poison: 0,
     streak: 0,
     credits: Math.min(200, state.players.p2.credits + p2Bonus),

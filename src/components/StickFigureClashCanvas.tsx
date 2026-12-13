@@ -49,12 +49,67 @@ interface FloatingLabel {
 // Stage 2 timing after BOTH players have locked in their dice rolls:
 const DIE_REVEAL_STEP_MS = 220; // Stagger multi-dice lock-in (1st -> 2nd -> 3rd)
 const POST_ROLL_HOLD_MS = 1000; // Wait 1 full second after both rolled so both see final numbers
-const WINDUP_START_MS = 1000;
-const THROW_START_MS = 1220;
-const CENTER_MEET_MS = 1760;
-const IMPACT_MS = 2240;
-const FADE_OUT_START_MS = 3400;
-const TOTAL_ATTACK_MS = 3750;
+const WINDUP_START_MS = 500; // Fun pre-action choreography before throwing/blocking/healing
+const THROW_START_MS = 1480;
+const CENTER_MEET_MS = 2000;
+const IMPACT_MS = 2460;
+const FADE_OUT_START_MS = 3700;
+const TOTAL_ATTACK_MS = 4050;
+
+// 6 Fun Pre-Action choreographies played before hitting, blocking, or healing
+const PREP_ANIM_NAMES = [
+  'Blade Flourish',
+  'Boxer Shuffle',
+  'Acrobatic Flip',
+  'Battle Salute',
+  'Power Stomp',
+  'Gear Clank & Shake',
+] as const;
+
+// 6 Normal Hit / Finish Move styles (non-KO hits where sword embeds & defender kneels)
+const NORMAL_HIT_ANIM_NAMES = [
+  'Vaulting Knee Strike',
+  'Cyclone Spin Cut',
+  'Sky Uppercut Slam',
+  'Anime Dash Cross',
+  'Meteor Overhead Crush',
+  'Twin-Jab Flurry',
+] as const;
+
+// 10 Kill/KO, 10 Defense/Block, and 5 Heal animation style catalogs
+const KILL_ANIM_NAMES = [
+  'Meteor Cleave',
+  'Cyclone Guillotine',
+  'Thunder Guillotine',
+  'Crimson Cross X',
+  'Ground Shatter',
+  'Nova Finisher',
+  'Shadow Execution',
+  'Skyward Uppercut',
+  'Piercing Vortex',
+  'Solar Judgment',
+] as const;
+
+const BLOCK_ANIM_NAMES = [
+  'Steel Aegis',
+  'Spinning Ward',
+  'Mirror Reflect',
+  'Bastion Pulse',
+  'Ember Parry',
+  'Frost Bulwark',
+  'Titan Brace',
+  'Whirlwind Guard',
+  'Prism Fortress',
+  'Golden Sanctuary',
+] as const;
+
+const HEAL_ANIM_NAMES = [
+  'Alchemist Spiral',
+  'Verdant Fountain',
+  'Elixir Halo',
+  'Botanical Bloom',
+  'Sacred Tonic',
+] as const;
 
 function easeOutCubic(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -64,6 +119,505 @@ function easeOutCubic(t: number): number {
 function easeInOutQuad(t: number): number {
   const c = Math.max(0, Math.min(1, t));
   return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) / 2;
+}
+
+function drawShieldVariantVfx(
+  ctx: CanvasRenderingContext2D,
+  shieldX: number,
+  shieldY: number,
+  facing: 1 | -1,
+  variant: number,
+  globalTime: number,
+  sinceImpactMs: number | null,
+) {
+  const pulse = 0.8 + 0.2 * Math.sin(globalTime * 0.02);
+  const v = ((variant % 10) + 10) % 10;
+  const hitT = sinceImpactMs !== null && sinceImpactMs >= 0 ? Math.min(1, sinceImpactMs / 460) : 0;
+
+  ctx.save();
+  if (v === 0) {
+    // 0: Steel Aegis - cyan dome
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    ctx.arc(shieldX, shieldY, 42 * pulse, -Math.PI * 0.45, Math.PI * 0.45, facing === -1);
+    ctx.stroke();
+  } else if (v === 1) {
+    // 1: Spinning Ward - rotating hex ring
+    ctx.translate(shieldX, shieldY);
+    ctx.rotate(globalTime * 0.008);
+    ctx.strokeStyle = 'rgba(14, 165, 233, 0.8)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      const rx = Math.cos(a) * 38;
+      const ry = Math.sin(a) * 38;
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  } else if (v === 2) {
+    // 2: Mirror Reflect - gold & cyan reflector arc
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(shieldX, shieldY, 44 + hitT * 18, -Math.PI * 0.38, Math.PI * 0.38, facing === -1);
+    ctx.stroke();
+  } else if (v === 3) {
+    // 3: Bastion Pulse - triple concentric wave
+    for (let k = 0; k < 3; k++) {
+      ctx.strokeStyle = `rgba(37, 99, 235, ${0.7 - k * 0.2})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(shieldX + facing * k * 8, shieldY, (30 + k * 11) * pulse, -Math.PI * 0.42, Math.PI * 0.42, facing === -1);
+      ctx.stroke();
+    }
+  } else if (v === 4) {
+    // 4: Ember Parry - fiery gold/blue spark arcs
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.82)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(shieldX, shieldY, 40 * pulse, -Math.PI * 0.5, Math.PI * 0.5, facing === -1);
+    ctx.stroke();
+  } else if (v === 5) {
+    // 5: Frost Bulwark - diamond crystal points
+    ctx.strokeStyle = 'rgba(103, 232, 249, 0.9)';
+    ctx.lineWidth = 3;
+    for (let k = -1; k <= 1; k++) {
+      const dy = shieldY + k * 24;
+      ctx.beginPath();
+      ctx.moveTo(shieldX + facing * 22, dy);
+      ctx.lineTo(shieldX + facing * 34, dy - 7);
+      ctx.lineTo(shieldX + facing * 46, dy);
+      ctx.lineTo(shieldX + facing * 34, dy + 7);
+      ctx.closePath();
+      ctx.stroke();
+    }
+  } else if (v === 6) {
+    // 6: Titan Brace - heavy vertical rune wall
+    ctx.strokeStyle = 'rgba(29, 78, 216, 0.85)';
+    ctx.lineWidth = 5.5;
+    ctx.beginPath();
+    ctx.moveTo(shieldX + facing * 22, shieldY - 52);
+    ctx.lineTo(shieldX + facing * 22, shieldY + 52);
+    ctx.stroke();
+  } else if (v === 7) {
+    // 7: Whirlwind Guard - dual swirling wind arcs
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.85)';
+    ctx.lineWidth = 3.5;
+    const spin = (globalTime * 0.01) % (Math.PI * 2);
+    ctx.beginPath();
+    ctx.arc(shieldX, shieldY, 44, spin, spin + Math.PI * 0.7);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(shieldX, shieldY, 34, spin + Math.PI, spin + Math.PI * 1.7);
+    ctx.stroke();
+  } else if (v === 8) {
+    // 8: Prism Fortress - faceted triangular shield field
+    ctx.strokeStyle = 'rgba(99, 102, 241, 0.82)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(shieldX + facing * 42, shieldY);
+    ctx.lineTo(shieldX - facing * 12, shieldY - 46);
+    ctx.lineTo(shieldX - facing * 12, shieldY + 46);
+    ctx.closePath();
+    ctx.stroke();
+  } else {
+    // 9: Golden Sanctuary - royal gold + blue halo shield
+    ctx.strokeStyle = 'rgba(217, 119, 6, 0.85)';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.arc(shieldX, shieldY, 45 * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawHealVariantVfx(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  groundY: number,
+  variant: number,
+  healT: number,
+  globalTime: number,
+) {
+  const v = ((variant % 5) + 5) % 5;
+  const alpha = Math.max(0, 1 - healT * 0.72);
+  const pulse = 0.76 + 0.24 * Math.sin(globalTime * 0.016);
+
+  ctx.save();
+  if (v === 0) {
+    // 0: Alchemist Spiral - rising emerald rings + aura
+    const grad = ctx.createRadialGradient(x, groundY - 102, 12, x, groundY - 102, 92 * pulse);
+    grad.addColorStop(0, `rgba(16, 185, 129, ${alpha * 0.45})`);
+    grad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, groundY - 102, 92 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 3; i++) {
+      const yRing = groundY - 20 - ((healT * 140 + i * 48) % 140);
+      ctx.strokeStyle = `rgba(16, 185, 129, ${alpha * 0.75})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(x, yRing, 38, 9, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (v === 1) {
+    // 1: Verdant Fountain - rising vertical stream streaks
+    ctx.strokeStyle = `rgba(52, 211, 153, ${alpha * 0.78})`;
+    ctx.lineWidth = 3;
+    for (let i = -2; i <= 2; i++) {
+      const lx = x + i * 18;
+      const topY = groundY - 165 - Math.sin(globalTime * 0.01 + i) * 18;
+      ctx.beginPath();
+      ctx.moveTo(lx, groundY - 6);
+      ctx.lineTo(lx, topY);
+      ctx.stroke();
+    }
+  } else if (v === 2) {
+    // 2: Elixir Halo - bright pulsing halo crown & floor ring
+    ctx.strokeStyle = `rgba(16, 185, 129, ${alpha * 0.85})`;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(x, groundY - 196, 30 * pulse, 8, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(x, groundY - 3, 40 + healT * 42, 8 + healT * 5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (v === 3) {
+    // 3: Botanical Bloom - 6-petal radiant emerald mandala behind stickman
+    ctx.translate(x, groundY - 105);
+    ctx.rotate(globalTime * 0.002);
+    ctx.fillStyle = `rgba(52, 211, 153, ${alpha * 0.25})`;
+    for (let p = 0; p < 6; p++) {
+      ctx.save();
+      ctx.rotate((p * Math.PI) / 3);
+      ctx.beginPath();
+      ctx.ellipse(0, -34 * pulse, 12, 28, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  } else {
+    // 4: Sacred Tonic - twin radiant emerald-gold beams
+    const grad = ctx.createLinearGradient(0, groundY, 0, groundY - 210);
+    grad.addColorStop(0, `rgba(16, 185, 129, ${alpha * 0.38})`);
+    grad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x - 42, groundY - 210, 26, 210);
+    ctx.fillRect(x + 16, groundY - 210, 26, 210);
+  }
+  ctx.restore();
+}
+
+function drawKillVariantVfx(
+  ctx: CanvasRenderingContext2D,
+  targetX: number,
+  groundY: number,
+  facing: 1 | -1,
+  variant: number,
+  sinceHitMs: number,
+) {
+  if (sinceHitMs < 0 || sinceHitMs > 780) return;
+  const v = ((variant % 10) + 10) % 10;
+  const t = Math.min(1, sinceHitMs / 520);
+  const alpha = 1 - t;
+  const slashY = groundY - 164;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  if (v === 0) {
+    // 0: Meteor Cleave - giant downward crimson arc
+    ctx.strokeStyle = `rgba(220, 38, 38, ${alpha})`;
+    ctx.lineWidth = 9 * (1 - t * 0.4);
+    ctx.beginPath();
+    ctx.arc(targetX, slashY + 12, 58 + t * 24, -Math.PI * 0.85, Math.PI * 0.1);
+    ctx.stroke();
+  } else if (v === 1) {
+    // 1: Cyclone Guillotine - twin tilted spinning blades
+    ctx.translate(targetX, slashY);
+    ctx.rotate(t * Math.PI * 1.6);
+    ctx.strokeStyle = `rgba(234, 88, 12, ${alpha})`;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 68, 22, 0.35, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (v === 2) {
+    // 2: Thunder Guillotine - jagged lightning strike from sky to neck
+    ctx.strokeStyle = `rgba(245, 158, 11, ${alpha})`;
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(targetX - 24, slashY - 140);
+    ctx.lineTo(targetX + 14, slashY - 78);
+    ctx.lineTo(targetX - 12, slashY - 38);
+    ctx.lineTo(targetX + 6, slashY + 10);
+    ctx.stroke();
+  } else if (v === 3) {
+    // 3: Crimson Cross X - twin bold X blades
+    ctx.strokeStyle = `rgba(220, 38, 38, ${alpha})`;
+    ctx.lineWidth = 9;
+    const r = 52 + t * 28;
+    ctx.beginPath();
+    ctx.moveTo(targetX - r, slashY - r);
+    ctx.lineTo(targetX + r, slashY + r);
+    ctx.moveTo(targetX + r, slashY - r);
+    ctx.lineTo(targetX - r, slashY + r);
+    ctx.stroke();
+  } else if (v === 4) {
+    // 4: Ground Shatter - jagged crimson earth fissures
+    ctx.strokeStyle = `rgba(185, 28, 28, ${alpha})`;
+    ctx.lineWidth = 5;
+    for (let s = -2; s <= 2; s++) {
+      ctx.beginPath();
+      ctx.moveTo(targetX + s * 18, groundY);
+      ctx.lineTo(targetX + s * 28, groundY - 46 - Math.abs(s) * 14);
+      ctx.stroke();
+    }
+  } else if (v === 5) {
+    // 5: Nova Finisher - radial starburst beams
+    ctx.strokeStyle = `rgba(245, 158, 11, ${alpha})`;
+    ctx.lineWidth = 4.5;
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 + t * 0.3;
+      ctx.beginPath();
+      ctx.moveTo(targetX + Math.cos(a) * 18, slashY + Math.sin(a) * 18);
+      ctx.lineTo(targetX + Math.cos(a) * (66 + t * 34), slashY + Math.sin(a) * (66 + t * 34));
+      ctx.stroke();
+    }
+  } else if (v === 6) {
+    // 6: Shadow Execution - deep indigo + crimson horizontal slash
+    ctx.strokeStyle = `rgba(79, 70, 229, ${alpha})`;
+    ctx.lineWidth = 10 * (1 - t * 0.4);
+    ctx.beginPath();
+    ctx.moveTo(targetX - 95, slashY + 8);
+    ctx.lineTo(targetX + 95, slashY - 10);
+    ctx.stroke();
+  } else if (v === 7) {
+    // 7: Skyward Uppercut - rising amber-crimson pillar
+    ctx.strokeStyle = `rgba(239, 68, 68, ${alpha * 0.9})`;
+    ctx.lineWidth = 14 * (1 - t * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(targetX, groundY - 12);
+    ctx.lineTo(targetX - facing * 14, slashY - 110 - t * 40);
+    ctx.stroke();
+  } else if (v === 8) {
+    // 8: Piercing Vortex - triple horizontal spiral ellipses
+    ctx.strokeStyle = `rgba(220, 38, 38, ${alpha})`;
+    ctx.lineWidth = 4;
+    for (let k = 0; k < 3; k++) {
+      ctx.beginPath();
+      ctx.ellipse(targetX + facing * (k - 1) * 16, slashY, 22 + k * 14, 48 - k * 8, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else {
+    // 9: Solar Judgment - twin gold-crimson cross-halos
+    ctx.strokeStyle = `rgba(217, 119, 6, ${alpha})`;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(targetX, slashY, 54 + t * 36, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(220, 38, 38, ${alpha})`;
+    ctx.beginPath();
+    ctx.moveTo(targetX, slashY - 82);
+    ctx.lineTo(targetX, slashY + 82);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPrepVfx(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  groundY: number,
+  facing: 1 | -1,
+  prepVariant: number,
+  prepT: number,
+  handKind: HandItemKind,
+) {
+  if (prepT <= 0 || prepT >= 1) return;
+  const v = ((prepVariant % PREP_ANIM_NAMES.length) + PREP_ANIM_NAMES.length) % PREP_ANIM_NAMES.length;
+  const alpha = Math.sin(prepT * Math.PI);
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  if (v === 0) {
+    // Blade Flourish / Item Spin glint arc
+    const spinX = x + facing * 34;
+    const spinY = groundY - 134;
+    ctx.strokeStyle =
+      handKind === 'heal'
+        ? `rgba(16, 185, 129, ${alpha * 0.78})`
+        : handKind === 'shield'
+        ? `rgba(56, 189, 248, ${alpha * 0.78})`
+        : `rgba(245, 158, 11, ${alpha * 0.85})`;
+    ctx.lineWidth = 3.5;
+    const aStart = prepT * Math.PI * 4;
+    ctx.beginPath();
+    ctx.arc(spinX, spinY, 26, aStart, aStart + Math.PI * 1.15);
+    ctx.stroke();
+  } else if (v === 1) {
+    // Boxer Shuffle floor speed ticks
+    ctx.strokeStyle = `rgba(100, 116, 139, ${alpha * 0.65})`;
+    ctx.lineWidth = 2.5;
+    for (let i = -1; i <= 1; i += 2) {
+      const tickX = x + i * (36 + Math.sin(prepT * Math.PI * 6) * 8);
+      ctx.beginPath();
+      ctx.moveTo(tickX, groundY - 8);
+      ctx.lineTo(tickX + i * 12, groundY - 14);
+      ctx.stroke();
+    }
+  } else if (v === 2) {
+    // Acrobatic Flip motion swoosh ring
+    const arcY = groundY - 108 - Math.sin(prepT * Math.PI) * 58;
+    ctx.strokeStyle = `rgba(245, 158, 11, ${alpha * 0.68})`;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(x, arcY, 52, prepT * Math.PI * 2, prepT * Math.PI * 2 + Math.PI * 1.2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (v === 3) {
+    // Battle Salute / Taunt wave arcs near raised hand
+    const waveX = x + facing * 42;
+    const waveY = groundY - 178;
+    ctx.strokeStyle = `rgba(217, 119, 6, ${alpha * 0.85})`;
+    ctx.lineWidth = 3;
+    for (let k = 0; k < 2; k++) {
+      ctx.beginPath();
+      ctx.arc(waveX, waveY, 12 + k * 9, -Math.PI * 0.45, Math.PI * 0.25);
+      ctx.stroke();
+    }
+  } else if (v === 4) {
+    // Power Stomp ground kinetic wave after mid-stomp
+    if (prepT > 0.45) {
+      const st = (prepT - 0.45) / 0.55;
+      ctx.strokeStyle = `rgba(234, 88, 12, ${(1 - st) * 0.85})`;
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(x, groundY - 1, 20 + st * 48, 5 + st * 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else {
+    // Gear Clank & Shake sparks / bubbles
+    const cx = x + facing * (handKind === 'heal' ? -24 : 38);
+    const cy = groundY - 144;
+    ctx.fillStyle =
+      handKind === 'heal'
+        ? `rgba(16, 185, 129, ${alpha * 0.9})`
+        : `rgba(56, 189, 248, ${alpha * 0.9})`;
+    for (let i = 0; i < 4; i++) {
+      const ang = (i * Math.PI) / 2 + prepT * Math.PI * 2;
+      const rad = 14 + Math.sin(prepT * Math.PI * 3) * 8;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawNormalHitVariantVfx(
+  ctx: CanvasRenderingContext2D,
+  targetX: number,
+  groundY: number,
+  facing: 1 | -1,
+  variant: number,
+  sinceHitMs: number,
+) {
+  if (sinceHitMs < 0 || sinceHitMs > 560) return;
+  const v = ((variant % NORMAL_HIT_ANIM_NAMES.length) + NORMAL_HIT_ANIM_NAMES.length) % NORMAL_HIT_ANIM_NAMES.length;
+  const t = Math.min(1, sinceHitMs / 480);
+  const alpha = 1 - t;
+  const slashY = groundY - 126;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  if (v === 0) {
+    // 0: Vaulting Knee Strike - diagonal crimson arc + amber knee burst
+    ctx.strokeStyle = `rgba(220, 38, 38, ${alpha})`;
+    ctx.lineWidth = 8.5 * (1 - t * 0.4);
+    ctx.beginPath();
+    ctx.arc(targetX, slashY + 6, 46 + t * 24, -Math.PI * 0.78, Math.PI * 0.12);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(245, 158, 11, ${alpha * 0.9})`;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(targetX - facing * 48, slashY + 34);
+    ctx.lineTo(targetX + facing * 34, slashY - 38);
+    ctx.stroke();
+  } else if (v === 1) {
+    // 1: Cyclone Spin Cut - double rotating vortex rings around torso
+    ctx.translate(targetX, slashY);
+    ctx.rotate(facing * t * Math.PI * 1.9);
+    ctx.strokeStyle = `rgba(234, 88, 12, ${alpha})`;
+    ctx.lineWidth = 5.5;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 58, 18, 0.32, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(220, 38, 38, ${alpha * 0.85})`;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 44, 15, -0.45, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (v === 2) {
+    // 2: Sky Uppercut Slam - rising crimson-gold strike pillar
+    const grad = ctx.createLinearGradient(0, groundY - 12, 0, slashY - 110);
+    grad.addColorStop(0, `rgba(220, 38, 38, ${alpha * 0.9})`);
+    grad.addColorStop(1, `rgba(245, 158, 11, ${alpha * 0.1})`);
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 12 * (1 - t * 0.45);
+    ctx.beginPath();
+    ctx.moveTo(targetX + facing * 8, groundY - 18);
+    ctx.lineTo(targetX - facing * 16, slashY - 96 - t * 32);
+    ctx.stroke();
+  } else if (v === 3) {
+    // 3: Anime Dash Cross - bold twin X slash + horizontal sonic streaks
+    ctx.strokeStyle = `rgba(220, 38, 38, ${alpha})`;
+    ctx.lineWidth = 8.5 * (1 - t * 0.4);
+    const r = 44 + t * 26;
+    ctx.beginPath();
+    ctx.moveTo(targetX - r, slashY - r * 0.85);
+    ctx.lineTo(targetX + r, slashY + r * 0.85);
+    ctx.moveTo(targetX + r * 0.8, slashY - r * 0.78);
+    ctx.lineTo(targetX - r * 0.8, slashY + r * 0.78);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(15, 23, 42, ${alpha * 0.72})`;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(targetX - 88, slashY);
+    ctx.lineTo(targetX + 88, slashY);
+    ctx.stroke();
+  } else if (v === 4) {
+    // 4: Meteor Overhead Crush - heavy overhead crescent + ground impact cracks
+    ctx.strokeStyle = `rgba(185, 28, 28, ${alpha})`;
+    ctx.lineWidth = 9 * (1 - t * 0.4);
+    ctx.beginPath();
+    ctx.arc(targetX, slashY - 10, 52 + t * 18, -Math.PI * 0.9, -Math.PI * 0.05);
+    ctx.stroke();
+    ctx.lineWidth = 4;
+    for (let s = -2; s <= 2; s++) {
+      if (s === 0) continue;
+      ctx.beginPath();
+      ctx.moveTo(targetX + s * 14, groundY);
+      ctx.lineTo(targetX + s * (22 + t * 10), groundY - 26 - Math.abs(s) * 8);
+      ctx.stroke();
+    }
+  } else {
+    // 5: Twin-Jab Flurry - three parallel piercing crimson thrust streaks + sparks
+    ctx.strokeStyle = `rgba(220, 38, 38, ${alpha})`;
+    for (let k = -1; k <= 1; k++) {
+      ctx.lineWidth = k === 0 ? 7 : 4.5;
+      const yOff = slashY + k * 20;
+      const len = 46 + (1 - Math.abs(k)) * 22 + t * 22;
+      ctx.beginPath();
+      ctx.moveTo(targetX - len, yOff + k * 5);
+      ctx.lineTo(targetX + len, yOff - k * 5);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
 }
 
 function drawSwordShape(
@@ -135,7 +689,7 @@ function drawSwordShape(
   ctx.restore();
 }
 
-function drawHealShape(ctx: CanvasRenderingContext2D, x: number, y: number, pulsing = false) {
+function drawPotionShape(ctx: CanvasRenderingContext2D, x: number, y: number, pulsing = false) {
   ctx.save();
   ctx.translate(x, y);
 
@@ -144,23 +698,137 @@ function drawHealShape(ctx: CanvasRenderingContext2D, x: number, y: number, puls
     ctx.shadowBlur = 18;
   }
 
+  // Flask neck
+  ctx.fillStyle = '#E2E8F0';
+  ctx.strokeStyle = '#047857';
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.arc(0, 4, 14, 0, Math.PI * 2);
-  ctx.fillStyle = '#D1FAE5';
+  ctx.rect(-4.5, -16, 9, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Cork stopper
+  ctx.fillStyle = '#B45309';
+  ctx.beginPath();
+  ctx.roundRect(-5.5, -20, 11, 5, 2);
+  ctx.fill();
+
+  // Glass bulb
+  ctx.beginPath();
+  ctx.arc(0, 3, 13.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#ECFDF5';
   ctx.fill();
   ctx.lineWidth = 2.5;
   ctx.strokeStyle = '#047857';
   ctx.stroke();
 
+  // Emerald potion liquid inside lower half of flask
+  ctx.save();
   ctx.beginPath();
-  ctx.rect(-4.5, -15, 9, 6);
-  ctx.fillStyle = '#047857';
+  ctx.arc(0, 3, 11, 0.08 * Math.PI, 0.92 * Math.PI);
+  ctx.closePath();
+  ctx.fillStyle = '#10B981';
   ctx.fill();
+  ctx.restore();
 
+  // Specular highlight & heal cross
   ctx.shadowBlur = 0;
-  ctx.fillStyle = '#059669';
-  ctx.fillRect(-2.6, -2.5, 5.2, 13);
-  ctx.fillRect(-6.5, 1.4, 13, 5.2);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(-1.8, 0.5, 3.6, 9);
+  ctx.fillRect(-4.5, 3.2, 9, 3.6);
+
+  ctx.restore();
+}
+
+function drawShieldShape(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  facing: 1 | -1,
+  options: { glowing?: boolean; cracked?: boolean; crackProgress?: number } = {},
+) {
+  const { glowing = false, cracked = false, crackProgress = 0 } = options;
+  ctx.save();
+  ctx.translate(x, y);
+
+  if (glowing) {
+    ctx.shadowColor = '#38BDF8';
+    ctx.shadowBlur = 18;
+  }
+
+  const drawHalf = (sideOffsetY: number, tilt: number, clipSide: 'full' | 'top' | 'bottom') => {
+    ctx.save();
+    ctx.translate(cracked ? facing * crackProgress * -6 : 0, sideOffsetY);
+    ctx.rotate(tilt);
+
+    if (clipSide !== 'full') {
+      ctx.beginPath();
+      if (clipSide === 'top') {
+        ctx.rect(-32, -40, 64, 40);
+      } else {
+        ctx.rect(-32, 0, 64, 42);
+      }
+      ctx.clip();
+    }
+
+    // Kite shield body
+    ctx.beginPath();
+    ctx.moveTo(-14, -22);
+    ctx.lineTo(14, -22);
+    ctx.lineTo(14, 4);
+    ctx.quadraticCurveTo(12, 20, 0, 28);
+    ctx.quadraticCurveTo(-12, 20, -14, 4);
+    ctx.closePath();
+
+    ctx.fillStyle = cracked ? '#93C5FD' : glowing ? '#BFDBFE' : '#3B82F6';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#0F172A';
+    ctx.stroke();
+
+    // Inner metallic rim + boss
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.moveTo(-8.5, -16);
+    ctx.lineTo(8.5, -16);
+    ctx.lineTo(8.5, 2);
+    ctx.quadraticCurveTo(7, 13, 0, 19);
+    ctx.quadraticCurveTo(-7, 13, -8.5, 2);
+    ctx.closePath();
+    ctx.fillStyle = '#DBEAFE';
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#1D4ED8';
+    ctx.stroke();
+
+    // Center shield boss emblem
+    ctx.beginPath();
+    ctx.arc(0, -2, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#1E40AF';
+    ctx.fill();
+
+    if (cracked) {
+      // Jagged breach crack line
+      ctx.beginPath();
+      ctx.moveTo(-14, -4);
+      ctx.lineTo(-4, 2);
+      ctx.lineTo(5, -5);
+      ctx.lineTo(14, 3);
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = '#DC2626';
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  };
+
+  if (cracked && crackProgress > 0) {
+    const spread = Math.min(1, crackProgress) * 10;
+    drawHalf(-spread, -facing * 0.28 * Math.min(1, crackProgress), 'top');
+    drawHalf(spread, facing * 0.34 * Math.min(1, crackProgress), 'bottom');
+  } else {
+    drawHalf(0, 0, 'full');
+  }
 
   ctx.restore();
 }
@@ -171,13 +839,25 @@ function drawHandItem(
   x: number,
   y: number,
   facing: 1 | -1,
-  options: { healPulse?: boolean; swordAngle?: number },
+  options: {
+    healPulse?: boolean;
+    swordAngle?: number;
+    shieldGlow?: boolean;
+    shieldCracked?: boolean;
+    shieldCrackProgress?: number;
+  },
 ) {
   if (kind === 'sword') {
     const baseAngle = facing === 1 ? -0.35 : Math.PI + 0.35;
     drawSwordShape(ctx, x, y, options.swordAngle ?? baseAngle, 1.0);
+  } else if (kind === 'shield') {
+    drawShieldShape(ctx, x, y, facing, {
+      glowing: options.shieldGlow,
+      cracked: options.shieldCracked,
+      crackProgress: options.shieldCrackProgress,
+    });
   } else {
-    drawHealShape(ctx, x, y, options.healPulse);
+    drawPotionShape(ctx, x, y, options.healPulse);
   }
 }
 
@@ -189,7 +869,7 @@ function drawStickFigure(
     facing: 1 | -1;
     name: string;
     stanceLabel: string;
-    hasHealOffhand: boolean;
+    handKind: HandItemKind;
     globalTime: number;
     attackElapsed: number | null;
     hasThrownSword: boolean;
@@ -197,8 +877,17 @@ function drawStickFigure(
     throwProgress: number;
     isHit: boolean;
     hitProgress: number;
+    isShieldBlocking: boolean;
+    isShieldBroken: boolean;
+    shieldCrackProgress: number;
     isHealing: boolean;
     isActiveTurnHighlight: boolean;
+    isKilled: boolean;
+    killVariant?: number;
+    normalHitVariant?: number;
+    prepVariant?: number;
+    blockVariant?: number;
+    healVariant?: number;
   },
 ) {
   const {
@@ -207,7 +896,7 @@ function drawStickFigure(
     facing,
     name,
     stanceLabel,
-    hasHealOffhand,
+    handKind,
     globalTime,
     attackElapsed,
     hasThrownSword,
@@ -215,30 +904,109 @@ function drawStickFigure(
     throwProgress,
     isHit,
     hitProgress,
+    isShieldBlocking,
+    isShieldBroken,
+    shieldCrackProgress,
     isHealing,
     isActiveTurnHighlight,
+    isKilled,
+    killVariant = 0,
+    normalHitVariant = 0,
+    prepVariant = 0,
+    blockVariant = 0,
+    healVariant = 0,
   } = params;
+
+  const isSword = handKind === 'sword';
+  const hasShield = handKind === 'shield' || handKind === 'heal';
+  const hasPotion = handKind === 'heal';
+
+  const isPrepping = windupProgress > 0 && throwProgress === 0 && !isHit;
+  const pv = ((prepVariant % PREP_ANIM_NAMES.length) + PREP_ANIM_NAMES.length) % PREP_ANIM_NAMES.length;
+  const nv = ((normalHitVariant % NORMAL_HIT_ANIM_NAMES.length) + NORMAL_HIT_ANIM_NAMES.length) % NORMAL_HIT_ANIM_NAMES.length;
+
+  // Fun pre-action offsets before throwing, blocking, or healing
+  let prepX = 0;
+  let prepJumpY = 0;
+  let prepCrouch = 0;
+  let prepFlipAngle = 0;
+  let prepLean = 0;
+  let prepHandSpinAngle: number | null = null;
+  let prepTauntArmLift = 0;
+
+  if (isPrepping) {
+    const wave = Math.sin(windupProgress * Math.PI);
+    if (pv === 0) {
+      // 0: Blade Flourish / Item Spin
+      prepJumpY = -wave * 10;
+      prepLean = -6 * wave * facing;
+      prepHandSpinAngle = windupProgress * Math.PI * 4 * facing;
+    } else if (pv === 1) {
+      // 1: Boxer Shuffle - rhythmic footwork bounce & bob
+      prepX = Math.sin(windupProgress * Math.PI * 4) * 14 * facing;
+      prepJumpY = -Math.abs(Math.sin(windupProgress * Math.PI * 4)) * 11;
+      prepLean = Math.sin(windupProgress * Math.PI * 4) * 9 * facing;
+    } else if (pv === 2) {
+      // 2: Acrobatic Flip - tucked mid-air somersault
+      prepJumpY = -wave * 58;
+      prepFlipAngle = windupProgress * Math.PI * 2 * facing;
+    } else if (pv === 3) {
+      // 3: Battle Salute / Taunt Wave
+      prepLean = -12 * wave * facing;
+      prepTauntArmLift = wave * 42;
+    } else if (pv === 4) {
+      // 4: Power Stomp - crouch deep then slam down at midpoint
+      prepCrouch = windupProgress < 0.5 ? windupProgress * 36 : (1 - windupProgress) * 28;
+      prepJumpY = windupProgress > 0.35 && windupProgress < 0.58 ? -16 * Math.sin(((windupProgress - 0.35) / 0.23) * Math.PI) : 0;
+    } else {
+      // 5: Gear Clank & Shake - double rhythmic shield pump / potion shake
+      const shake = Math.sin(windupProgress * Math.PI * 6);
+      prepJumpY = -Math.abs(shake) * 6;
+      prepLean = shake * 5 * facing;
+      prepTauntArmLift = Math.abs(shake) * 14;
+    }
+  }
+
+  // Idle turn-wise anticipation bounce while waiting to roll
+  const turnBounce =
+    isActiveTurnHighlight && attackElapsed === null
+      ? Math.abs(Math.sin(globalTime * 0.009)) * -5
+      : 0;
 
   const breath = Math.sin(globalTime * 0.0065) * 2.4;
   const hitRecoil = isHit ? Math.sin(Math.min(1, hitProgress) * Math.PI) * 28 * -facing : 0;
-  const windupPull = windupProgress > 0 && throwProgress === 0 ? -10 * windupProgress * facing : 0;
+  // Subtle lift bounce on uppercut / vault normal finishers before kneeling
+  const normalHitLift =
+    isHit && !isKilled && (nv === 0 || nv === 2) && hitProgress < 0.45
+      ? -Math.sin((hitProgress / 0.45) * Math.PI) * (nv === 2 ? 24 : 14)
+      : 0;
+  const windupPull =
+    isSword && windupProgress > 0 && throwProgress === 0 && pv !== 2
+      ? -8 * windupProgress * facing
+      : 0;
   const lunge =
-    throwProgress > 0 && throwProgress < 1
-      ? Math.sin(throwProgress * Math.PI) * 24 * facing
+    isSword && throwProgress > 0 && throwProgress < 1
+      ? Math.sin(throwProgress * Math.PI) * 26 * facing
+      : isShieldBlocking
+      ? -8 * facing
       : 0;
 
-  const x = baseX + hitRecoil + windupPull + lunge;
-  const stanceDrop = throwProgress > 0 && throwProgress < 0.75 ? 6 : 0;
-  const hipY = groundY - 72 + breath * 0.4 + stanceDrop;
-  const shoulderY = groundY - 142 + breath + stanceDrop;
-  const headY = groundY - 172 + breath + stanceDrop;
+  const x = baseX + hitRecoil + windupPull + lunge + prepX;
+  const stanceDrop = (isSword && throwProgress > 0 && throwProgress < 0.75 ? 6 : 0) + prepCrouch;
+  const kneelDrop = isHit ? Math.min(1, hitProgress) * 28 : 0;
+
+  const hipY = groundY - 72 + breath * 0.4 + stanceDrop + kneelDrop * 0.42 + prepJumpY + turnBounce + normalHitLift;
+  const shoulderY = groundY - 142 + breath + stanceDrop + kneelDrop * 0.72 + prepJumpY + turnBounce + normalHitLift;
+  const headY = groundY - 172 + breath + stanceDrop + (isKilled ? 0 : kneelDrop) + prepJumpY + turnBounce + normalHitLift;
 
   const torsoLean = isHit
-    ? -15 * facing
-    : throwProgress > 0 && throwProgress < 0.75
+    ? -22 * facing
+    : isSword && throwProgress > 0 && throwProgress < 0.75
     ? 16 * facing
-    : windupProgress > 0 && throwProgress === 0
-    ? -8 * windupProgress * facing
+    : isPrepping
+    ? prepLean
+    : hasShield
+    ? -4 * facing
     : 3 * facing;
 
   // Turn highlight glow on floor during turn-wise rolling
@@ -253,37 +1021,44 @@ function drawStickFigure(
     ctx.restore();
   }
 
-  // Healing emerald aura behind stick figure during attack phase
-  if (isHealing && attackElapsed !== null && attackElapsed >= POST_ROLL_HOLD_MS && attackElapsed <= 2750) {
-    const healT = (attackElapsed - POST_ROLL_HOLD_MS) / 1650;
-    const pulse = 0.72 + 0.28 * Math.sin(globalTime * 0.016);
-    const alpha = Math.max(0, (1 - healT * 0.75) * 0.42);
-
-    ctx.save();
-    const grad = ctx.createRadialGradient(x, groundY - 102, 12, x, groundY - 102, 96 * pulse);
-    grad.addColorStop(0, `rgba(16, 185, 129, ${alpha * 1.15})`);
-    grad.addColorStop(0.6, `rgba(52, 211, 153, ${alpha * 0.5})`);
-    grad.addColorStop(1, 'rgba(16, 185, 129, 0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(x, groundY - 102, 96 * pulse, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = `rgba(16, 185, 129, ${Math.max(0, 0.65 - healT * 0.65)})`;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.ellipse(x, groundY - 3, 36 + healT * 46, 8 + healT * 6, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
+  // Playful pre-action VFX behind stick figure
+  if (isPrepping) {
+    drawPrepVfx(ctx, x, groundY, facing, pv, windupProgress, handKind);
   }
 
-  // Ground shadow oval
+  // 10 distinct Shield Block defensive aura variants
+  if (isShieldBlocking) {
+    const sinceBlockMs = attackElapsed !== null ? attackElapsed - IMPACT_MS : null;
+    drawShieldVariantVfx(ctx, x + 28 * facing, groundY - 118, facing, blockVariant, globalTime, sinceBlockMs);
+  }
+
+  // 5 distinct Heal aura variants behind stick figure
+  if (isHealing && attackElapsed !== null && attackElapsed >= POST_ROLL_HOLD_MS && attackElapsed <= 3100) {
+    const healT = (attackElapsed - POST_ROLL_HOLD_MS) / 1800;
+    drawHealVariantVfx(ctx, x, groundY, healVariant, healT, globalTime);
+  }
+
+  // Ground shadow oval (shrinks slightly when jumping/flipping)
+  const airScale = Math.max(0.55, 1 + prepJumpY / 120);
   ctx.save();
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.13)';
+  ctx.fillStyle = `rgba(0, 0, 0, ${0.13 * airScale})`;
   ctx.beginPath();
-  ctx.ellipse(x, groundY + 1, 34, 5.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(x, groundY + 1, 34 * airScale, 5.5 * airScale, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+
+  const shX = x + torsoLean;
+  const hdX = x + torsoLean * 1.25;
+
+  // Optional full-body flip transform for Acrobatic Flip prep
+  const flipPivotX = x;
+  const flipPivotY = (hipY + shoulderY) * 0.5;
+  ctx.save();
+  if (prepFlipAngle !== 0) {
+    ctx.translate(flipPivotX, flipPivotY);
+    ctx.rotate(prepFlipAngle);
+    ctx.translate(-flipPivotX, -flipPivotY);
+  }
 
   // Bold solid black stick figure
   ctx.save();
@@ -293,22 +1068,29 @@ function drawStickFigure(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  const shX = x + torsoLean;
-  const hdX = x + torsoLean * 1.25;
+  const shuffleFeetOffset = isPrepping && pv === 1 ? Math.sin(windupProgress * Math.PI * 4) * 10 * facing : 0;
+  const stompLegLift =
+    isPrepping && pv === 4 && windupProgress < 0.55
+      ? Math.sin((windupProgress / 0.55) * Math.PI) * 18
+      : 0;
 
-  const frontFootX = x + (28 + (throwProgress > 0 && throwProgress < 0.8 ? 10 : 0)) * facing;
-  const backFootX = x - 28 * facing;
-  const frontKneeX = x + 22 * facing;
-  const backKneeX = x - 18 * facing;
-  const kneeY = groundY - 36 + stanceDrop * 0.5;
+  const frontFootX =
+    x +
+    (28 + (isSword && throwProgress > 0 && throwProgress < 0.8 ? 10 : 0) + (isHit ? 14 : 0)) * facing +
+    shuffleFeetOffset;
+  const backFootX = x - (28 + (isHit ? 10 : 0)) * facing - shuffleFeetOffset * 0.8;
+  const frontKneeX = x + (22 + (isHit ? 12 : 0)) * facing + shuffleFeetOffset * 0.6;
+  const backKneeX = x - (18 + (isHit ? 12 : 0)) * facing - shuffleFeetOffset * 0.5;
+  const kneeY = groundY - (isHit ? 20 : 36) + stanceDrop * 0.5 + prepJumpY + turnBounce + normalHitLift;
+  const footBaseY = groundY + prepJumpY + turnBounce + normalHitLift;
 
   ctx.beginPath();
   ctx.moveTo(x, hipY);
   ctx.lineTo(backKneeX, kneeY);
-  ctx.lineTo(backFootX, groundY);
+  ctx.lineTo(backFootX, footBaseY);
   ctx.moveTo(x, hipY);
-  ctx.lineTo(frontKneeX, kneeY);
-  ctx.lineTo(frontFootX, groundY);
+  ctx.lineTo(frontKneeX, kneeY - stompLegLift * 0.5);
+  ctx.lineTo(frontFootX, footBaseY - stompLegLift);
   ctx.stroke();
 
   ctx.beginPath();
@@ -316,31 +1098,83 @@ function drawStickFigure(
   ctx.lineTo(shX, shoulderY);
   ctx.stroke();
 
-  ctx.beginPath();
-  ctx.arc(hdX, headY, 20.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+  if (isHit && isKilled && hitProgress > 0) {
+    // KO blow cuts the head clean off with 10 distinct finisher arcs!
+    const hT = Math.min(1, hitProgress * 1.35);
+    const arcBoost = (killVariant % 3) * 14;
+    const spinBoost = 1.8 + (killVariant % 4) * 0.45;
+    const fallX = hdX - facing * hT * (40 + (killVariant % 3) * 12);
+    const fallY = headY - Math.sin(hT * Math.PI) * (42 + arcBoost) + hT * hT * (126 + arcBoost * 0.4);
+    const rot = -facing * hT * Math.PI * spinBoost;
+
+    ctx.save();
+    ctx.translate(fallX, fallY);
+    ctx.rotate(rot);
+    ctx.beginPath();
+    ctx.arc(0, 0, 20.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 5.2;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.arc(shX, shoulderY - 4, 6.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#EF4444';
+    ctx.fill();
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.arc(hdX, headY, 20.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Enemy sword stuck deep into torso (or neck/head line on KO blow!)
+  if (isHit && hitProgress > 0) {
+    const swordStuckAngle = facing === 1 ? Math.PI - 0.32 : 0.32;
+    const swordStuckX = shX + facing * 34;
+    const swordStuckY = shoulderY + (isKilled ? -18 : 14);
+    drawSwordShape(ctx, swordStuckX, swordStuckY, swordStuckAngle, 1.08, '#EF4444');
+  }
 
   let frontExtend = 34 * facing;
   let frontLift = 4;
-  if (windupProgress > 0 && throwProgress === 0) {
-    frontExtend = (34 - 52 * windupProgress) * facing;
-    frontLift = -22 * windupProgress;
-  } else if (throwProgress > 0 && throwProgress < 0.9) {
+  if (isPrepping && pv === 3) {
+    // Battle Salute / Taunt Wave raises front arm high & beckons
+    frontExtend = (32 + Math.sin(windupProgress * Math.PI * 4) * 8) * facing;
+    frontLift = -prepTauntArmLift;
+  } else if (isPrepping && pv === 5) {
+    // Gear Clank pumps front shield/sword twice
+    frontExtend = (38 + Math.sin(windupProgress * Math.PI * 6) * 8) * facing;
+    frontLift = -8 - prepTauntArmLift;
+  } else if (isSword && windupProgress > 0 && throwProgress === 0) {
+    frontExtend = (34 - 24 * Math.sin(windupProgress * Math.PI)) * facing;
+    frontLift = -16 * Math.sin(windupProgress * Math.PI);
+  } else if (isSword && throwProgress > 0 && throwProgress < 0.9) {
     frontExtend = 56 * facing;
     frontLift = -10;
+  } else if (hasShield && !isHit) {
+    frontExtend = 40 * facing;
+    frontLift = isShieldBlocking ? -14 : -6;
   } else if (isHit) {
     frontExtend = 18 * facing;
     frontLift = -18;
   }
 
   const backExtend = -28 * facing;
-  const backLift =
-    isHealing && attackElapsed !== null && attackElapsed >= POST_ROLL_HOLD_MS
-      ? -28
-      : throwProgress > 0 && throwProgress < 0.85
-      ? 16
-      : 10;
+  const backLift = hasPotion
+    ? isPrepping && pv === 5
+      ? -28 - Math.abs(Math.sin(windupProgress * Math.PI * 6)) * 12
+      : attackElapsed !== null && attackElapsed >= POST_ROLL_HOLD_MS
+      ? -30
+      : -12
+    : isSword && throwProgress > 0 && throwProgress < 0.85
+    ? 16
+    : 10;
 
   const frontHandX = shX + frontExtend;
   const frontHandY = shoulderY + frontLift;
@@ -358,30 +1192,48 @@ function drawStickFigure(
   ctx.stroke();
   ctx.restore();
 
-  if (!hasThrownSword) {
+  // Hand equipment:
+  // - Attack ('sword'): holds Sword until thrown
+  // - Block ('shield'): holds Shield in front hand (glowing on block, cracked if penetrated)
+  // - Heal ('heal'): holds BOTH Shield in front hand AND Potion flask in other hand!
+  if (isSword && !hasThrownSword) {
+    const baseSwordAngle = facing === 1 ? -0.24 : Math.PI + 0.24;
     const swordAngle =
-      windupProgress > 0 && throwProgress === 0
+      prepHandSpinAngle !== null
+        ? baseSwordAngle + prepHandSpinAngle
+        : windupProgress > 0 && throwProgress === 0
         ? facing === 1
-          ? -1.25 * windupProgress - 0.25
-          : Math.PI + 1.25 * windupProgress + 0.25
-        : facing === 1
-        ? -0.24
-        : Math.PI + 0.24;
+          ? -1.1 * windupProgress - 0.25
+          : Math.PI + 1.1 * windupProgress + 0.25
+        : baseSwordAngle;
     drawHandItem(ctx, 'sword', frontHandX, frontHandY, facing, { swordAngle });
   }
-  if (hasHealOffhand) {
-    drawHandItem(ctx, 'heal', backHandX, backHandY, facing, {
+  if (hasShield && (!isShieldBroken || shieldCrackProgress < 1)) {
+    const shieldShakeY = isPrepping && pv === 0 ? -Math.sin(windupProgress * Math.PI * 2) * 10 : 0;
+    drawHandItem(ctx, 'shield', frontHandX, frontHandY - 2 + shieldShakeY, facing, {
+      shieldGlow: isShieldBlocking,
+      shieldCracked: isShieldBroken,
+      shieldCrackProgress,
+    });
+  }
+  if (hasPotion) {
+    const potionBobY = isPrepping && (pv === 0 || pv === 5) ? -Math.abs(Math.sin(windupProgress * Math.PI * 4)) * 12 : 0;
+    drawHandItem(ctx, 'heal', backHandX, backHandY + potionBobY, facing, {
       healPulse: isHealing && attackElapsed !== null && attackElapsed >= POST_ROLL_HOLD_MS,
     });
   }
 
-  // Player Gamertag above head
+  ctx.restore();
+
+  const standingHeadY = groundY - 172 + breath + stanceDrop;
+
+  // Player Gamertag above head (upright & steady even during flip!)
   ctx.save();
   ctx.font = '900 19px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   ctx.fillStyle = '#000000';
-  ctx.fillText(name, hdX, headY - 30);
+  ctx.fillText(name, hdX, Math.min(headY, standingHeadY) - 30);
 
   // Chosen skill + formula neatly below ground line
   ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
@@ -392,7 +1244,7 @@ function drawStickFigure(
 
   return {
     headX: hdX,
-    headY,
+    headY: standingHeadY,
     frontHandX,
     frontHandY,
     torsoY: groundY - 115,
@@ -848,21 +1700,48 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       const attackElapsed =
         attackStartedAtRef.current !== null ? now - attackStartedAtRef.current : null;
 
+      const p1IsSword = info1.handKind === 'sword';
+      const p2IsSword = info2.handKind === 'sword';
+      const shieldOutcome = clash?.shieldOutcome ?? 'none';
+      const shieldDefSeat = clash?.shieldDefenderSeat ?? null;
       const p1WinsClash = clash?.winnerSeat === 'p1';
       const p2WinsClash = clash?.winnerSeat === 'p2';
-      const isParryTie = Boolean(clash && (clash.isSwordTie || clash.winnerSeat === 'tie'));
+      const isSwordVsSword = p1IsSword && p2IsSword;
+      const isBothDefensive = !p1IsSword && !p2IsSword;
+      const isSwordVsShield = p1IsSword !== p2IsSword;
+      const isParryTie = Boolean(clash && isSwordVsSword && (clash.isSwordTie || clash.winnerSeat === 'tie'));
       const p1Healed = clash?.p1Hands.healedAmount ?? 0;
       const p2Healed = clash?.p2Hands.healedAmount ?? 0;
+
+      // Deterministic animation variant indices (6 Prep, 6 Normal Finish, 10 Kill, 10 Block, 5 Heal)
+      const seedSum =
+        gs.roundNumber * 7 +
+        gs.turnNumber * 3 +
+        (roll1?.rawDamage ?? 0) +
+        (roll2?.rawDamage ?? 0);
+      const killVariant = seedSum % KILL_ANIM_NAMES.length;
+      const normalHitVariant = (seedSum + gs.turnNumber * 2) % NORMAL_HIT_ANIM_NAMES.length;
+      const p1PrepVariant = (seedSum + gs.roundNumber) % PREP_ANIM_NAMES.length;
+      const p2PrepVariant = (seedSum + gs.turnNumber + 2) % PREP_ANIM_NAMES.length;
+      const blockVariant = (seedSum + gs.roundNumber * 2) % BLOCK_ANIM_NAMES.length;
+      const healVariant = (seedSum + gs.turnNumber) % HEAL_ANIM_NAMES.length;
+
+      // Timing constants for sword-vs-shield breach
+      const SHIELD_BREACH_MS = 2220;
+      // Non-overlapping floating label Y band: comfortably BELOW dice trays (groundY-294) & CLEAR of impact VFX
+      const labelFloatY = groundY - 194;
 
       if (attackElapsed !== null && clash) {
         if (!flagsRef.current.diceLocked && attackElapsed >= POST_ROLL_HOLD_MS) {
           flagsRef.current.diceLocked = true;
+          const healStyleName = HEAL_ANIM_NAMES[healVariant];
           if (p1Healed > 0) {
             spawnHealParticles(p1X, groundY);
             floatLabelsRef.current.push({
-              x: p1X,
-              y: groundY - 210,
+              x: p1X + 136,
+              y: labelFloatY,
               text: `+${p1Healed} HP`,
+              subText: `HEAL · ${healStyleName}`,
               color: '#059669',
               createdAt: attackElapsed,
               duration: 1450,
@@ -871,9 +1750,10 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
           if (p2Healed > 0) {
             spawnHealParticles(p2X, groundY);
             floatLabelsRef.current.push({
-              x: p2X,
-              y: groundY - 210,
+              x: p2X - 136,
+              y: labelFloatY,
               text: `+${p2Healed} HP`,
+              subText: `HEAL · ${healStyleName}`,
               color: '#059669',
               createdAt: attackElapsed,
               duration: 1450,
@@ -886,103 +1766,184 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
 
         if (!flagsRef.current.throwDust && attackElapsed >= THROW_START_MS) {
           flagsRef.current.throwDust = true;
-          spawnDust(p1X - 18, groundY, -1, 7);
-          spawnDust(p2X + 18, groundY, 1, 7);
+          if (p1IsSword) spawnDust(p1X - 18, groundY, -1, 7);
+          if (p2IsSword) spawnDust(p2X + 18, groundY, 1, 7);
         }
 
         if (!flagsRef.current.centerBurst && attackElapsed >= CENTER_MEET_MS) {
           flagsRef.current.centerBurst = true;
-          if (isParryTie) {
-            spawnBurst(centerX, flightY, 34, ['#FACC15', '#F59E0B', '#FEF08A', '#000000'], 130, 400, 'line');
+          if (isBothDefensive) {
             ringsRef.current.push({
               x: centerX,
               y: flightY,
-              maxRadius: 96,
-              color: '#EAB308',
-              lineWidth: 6,
+              maxRadius: 84,
+              color: '#3B82F6',
+              lineWidth: 4,
               createdAt: attackElapsed,
               duration: 420,
             });
             floatLabelsRef.current.push({
               x: centerX,
-              y: flightY - 72,
-              text: clash.difference === 0 ? 'CLASH DRAW!' : 'CLASH PARRIED!',
-              subText:
-                clash.difference === 0
-                  ? `Exact Tie (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · No Damage`
-                  : `Diff 1 (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · No Damage`,
-              color: '#B45309',
+              y: labelFloatY,
+              text: 'DEFENSIVE STANDOFF!',
+              subText: 'Both guarded — No swords thrown',
+              color: '#1D4ED8',
               createdAt: attackElapsed,
-              duration: 1750,
+              duration: 1650,
             });
-            if (sfxEnabled) soundFx.playHit(false);
-          } else {
-            spawnBurst(centerX, flightY, 26, ['#F59E0B', '#FBBF24', '#FEF08A', '#000000'], 120, 350, 'line');
-            ringsRef.current.push({
-              x: centerX,
-              y: flightY,
-              maxRadius: 74,
-              color: '#D97706',
-              lineWidth: 5,
-              createdAt: attackElapsed,
-              duration: 340,
-            });
-            if (sfxEnabled) soundFx.playHit(false);
+          } else if (isSwordVsSword) {
+            if (isParryTie) {
+              spawnBurst(centerX, flightY, 34, ['#FACC15', '#F59E0B', '#FEF08A', '#000000'], 130, 400, 'line');
+              ringsRef.current.push({
+                x: centerX,
+                y: flightY,
+                maxRadius: 96,
+                color: '#EAB308',
+                lineWidth: 6,
+                createdAt: attackElapsed,
+                duration: 420,
+              });
+              floatLabelsRef.current.push({
+                x: centerX,
+                y: labelFloatY,
+                text: clash.difference === 0 ? 'CLASH DRAW!' : 'CLASH PARRIED!',
+                subText:
+                  clash.difference === 0
+                    ? `Exact Tie (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · No Damage`
+                    : `Diff 1 (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · No Damage`,
+                color: '#B45309',
+                createdAt: attackElapsed,
+                duration: 1750,
+              });
+              if (sfxEnabled) soundFx.playHit(false);
+            } else {
+              spawnBurst(centerX, flightY, 26, ['#F59E0B', '#FBBF24', '#FEF08A', '#000000'], 120, 350, 'line');
+              ringsRef.current.push({
+                x: centerX,
+                y: flightY,
+                maxRadius: 74,
+                color: '#D97706',
+                lineWidth: 5,
+                createdAt: attackElapsed,
+                duration: 340,
+              });
+              if (sfxEnabled) soundFx.playHit(false);
+            }
           }
         }
 
-        if (
-          !flagsRef.current.impactBurst &&
-          !isParryTie &&
-          (p1WinsClash || p2WinsClash) &&
-          attackElapsed >= IMPACT_MS
-        ) {
+        // Shield impact / penetration at IMPACT_MS
+        if (!flagsRef.current.impactBurst && !isBothDefensive && !isParryTie && attackElapsed >= IMPACT_MS) {
           flagsRef.current.impactBurst = true;
-          const targetX = p1WinsClash ? p2X : p1X;
-          const targetHands: HandClashSnapshot = p1WinsClash ? clash.p2Hands : clash.p1Hands;
-          const hpLost = targetHands.hpLost;
 
-          spawnDust(targetX, groundY, p1WinsClash ? 1 : -1, 10);
-          spawnBurst(targetX, flightY, 36, ['#EF4444', '#DC2626', '#F87171', '#000000'], 145, 420, 'line');
-          ringsRef.current.push({
-            x: targetX,
-            y: flightY,
-            maxRadius: 94,
-            color: '#DC2626',
-            lineWidth: 6,
-            createdAt: attackElapsed,
-            duration: 420,
-          });
-          const subParts: string[] = [];
-          if (koFlag) subParts.push('KNOCKOUT!');
-          else if (clash.difference >= 4 || Math.max(clash.p1Hands.diceValue, clash.p2Hands.diceValue) >= 10) {
-            subParts.push('CRITICAL SLASH!');
-          }
-          if (clash.streakBonusApplied > 0) subParts.push(`+${clash.streakBonusApplied} Streak`);
-          if (clash.modifierBonusApplied > 0) subParts.push(`+${clash.modifierBonusApplied} Surge`);
+          if (isSwordVsShield && shieldOutcome === 'blocked' && shieldDefSeat) {
+            const defX = shieldDefSeat === 'p1' ? p1X : p2X;
+            const defFacing: 1 | -1 = shieldDefSeat === 'p1' ? 1 : -1;
+            const shieldX = defX + defFacing * 44;
+            const blockStyleName = BLOCK_ANIM_NAMES[blockVariant];
 
-          if (koFlag || clash.difference >= 4) {
+            spawnBurst(shieldX, flightY, 28, ['#38BDF8', '#60A5FA', '#FACC15', '#FFFFFF'], 110, 340, 'line');
             ringsRef.current.push({
-              x: targetX,
+              x: shieldX,
               y: flightY,
-              maxRadius: 138,
-              color: koFlag ? '#F59E0B' : '#EA580C',
-              lineWidth: 5,
+              maxRadius: 88,
+              color: '#2563EB',
+              lineWidth: 6,
               createdAt: attackElapsed,
-              duration: 540,
+              duration: 420,
             });
-          }
+            floatLabelsRef.current.push({
+              x: defX + defFacing * 136,
+              y: labelFloatY,
+              text: 'BLOCKED!',
+              subText: `${blockStyleName} · ${clash.damageBlocked ?? 0} DMG deflected`,
+              color: '#1D4ED8',
+              createdAt: attackElapsed,
+              duration: 1550,
+            });
+            if (sfxEnabled) soundFx.playHit(false);
+          } else {
+            const hitSeat: SeatId | null =
+              isSwordVsShield && shieldOutcome === 'penetrated' && shieldDefSeat
+                ? shieldDefSeat
+                : p1WinsClash
+                ? 'p2'
+                : p2WinsClash
+                ? 'p1'
+                : null;
 
-          floatLabelsRef.current.push({
-            x: targetX,
-            y: groundY - 210,
-            text: koFlag ? `KO! -${hpLost} DMG` : `-${hpLost} DMG`,
-            subText: subParts.length > 0 ? subParts.join(' · ') : undefined,
-            color: '#DC2626',
-            createdAt: attackElapsed,
-            duration: 1450,
-          });
-          if (sfxEnabled) soundFx.playHit(hpLost >= 6 || koFlag);
+            if (hitSeat) {
+              const targetX = hitSeat === 'p2' ? p2X : p1X;
+              const targetFacing: 1 | -1 = hitSeat === 'p2' ? -1 : 1;
+              const targetHands: HandClashSnapshot = hitSeat === 'p2' ? clash.p2Hands : clash.p1Hands;
+              const hpLost = targetHands.hpLost;
+              const killStyleName = KILL_ANIM_NAMES[killVariant];
+
+              spawnDust(targetX, groundY, hitSeat === 'p2' ? 1 : -1, 10);
+              if (isSwordVsShield && shieldOutcome === 'penetrated') {
+                const shieldX = targetX + targetFacing * 44;
+                spawnBurst(shieldX, flightY, 22, ['#38BDF8', '#93C5FD', '#EF4444'], 120, 360, 'line');
+              }
+              spawnBurst(
+                targetX,
+                koFlag ? groundY - 166 : flightY,
+                38,
+                ['#EF4444', '#DC2626', '#F87171', '#000000'],
+                145,
+                420,
+                'line',
+              );
+              ringsRef.current.push({
+                x: targetX,
+                y: koFlag ? groundY - 166 : flightY,
+                maxRadius: 96,
+                color: '#DC2626',
+                lineWidth: 6,
+                createdAt: attackElapsed,
+                duration: 420,
+              });
+
+              const subParts: string[] = [];
+              if (shieldOutcome === 'penetrated') {
+                subParts.push(`SHIELD PIERCED! (${clash.damageBlocked ?? 0} blocked)`);
+              }
+              if (koFlag) {
+                subParts.push(`KO · ${killStyleName}`);
+              } else {
+                const normalStyleName = NORMAL_HIT_ANIM_NAMES[normalHitVariant];
+                if (clash.difference >= 4 || Math.max(clash.p1Hands.diceValue, clash.p2Hands.diceValue) >= 10) {
+                  subParts.push(`CRIT · ${normalStyleName}`);
+                } else {
+                  subParts.push(normalStyleName);
+                }
+              }
+              if (clash.streakBonusApplied > 0) subParts.push(`+${clash.streakBonusApplied} Streak`);
+              if (clash.modifierBonusApplied > 0) subParts.push(`+${clash.modifierBonusApplied} Surge`);
+
+              if (koFlag || clash.difference >= 4 || shieldOutcome === 'penetrated') {
+                ringsRef.current.push({
+                  x: targetX,
+                  y: koFlag ? groundY - 166 : flightY,
+                  maxRadius: 138,
+                  color: koFlag ? '#F59E0B' : '#EA580C',
+                  lineWidth: 5,
+                  createdAt: attackElapsed,
+                  duration: 540,
+                });
+              }
+
+              floatLabelsRef.current.push({
+                x: targetX + targetFacing * 136,
+                y: labelFloatY,
+                text: koFlag ? `KO! -${hpLost} DMG` : `-${hpLost} DMG`,
+                subText: subParts.length > 0 ? subParts.join(' · ') : undefined,
+                color: '#DC2626',
+                createdAt: attackElapsed,
+                duration: 1450,
+              });
+              if (sfxEnabled) soundFx.playHit(hpLost >= 6 || koFlag);
+            }
+          }
         }
 
         if (!flagsRef.current.fadeOutStarted && attackElapsed >= FADE_OUT_START_MS) {
@@ -995,14 +1956,28 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       let shakeX = 0;
       let shakeY = 0;
       if (attackElapsed !== null) {
-        if (flagsRef.current.impactBurst && !isParryTie && (p1WinsClash || p2WinsClash)) {
+        const hitHappened =
+          flagsRef.current.impactBurst &&
+          !isBothDefensive &&
+          !isParryTie &&
+          shieldOutcome !== 'blocked' &&
+          (p1WinsClash || p2WinsClash);
+
+        if (hitHappened) {
           const sinceHit = attackElapsed - IMPACT_MS;
           if (sinceHit >= 0 && sinceHit < 300) {
             const amp = 13.5 * (1 - sinceHit / 300);
             shakeX = (Math.random() - 0.5) * 2 * amp;
             shakeY = (Math.random() - 0.5) * 2 * amp;
           }
-        } else if (flagsRef.current.centerBurst) {
+        } else if (flagsRef.current.impactBurst && shieldOutcome === 'blocked') {
+          const sinceBlock = attackElapsed - IMPACT_MS;
+          if (sinceBlock >= 0 && sinceBlock < 200) {
+            const amp = 6.5 * (1 - sinceBlock / 200);
+            shakeX = (Math.random() - 0.5) * 2 * amp;
+            shakeY = (Math.random() - 0.5) * 2 * amp;
+          }
+        } else if (flagsRef.current.centerBurst && isSwordVsSword) {
           const sinceCenter = attackElapsed - CENTER_MEET_MS;
           if (sinceCenter >= 0 && sinceCenter < 220) {
             const amp = (isParryTie ? 8 : 5) * (1 - sinceCenter / 220);
@@ -1028,17 +2003,69 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
 
       const windupT =
         attackElapsed !== null && attackElapsed >= WINDUP_START_MS && attackElapsed < THROW_START_MS
-          ? easeOutCubic((attackElapsed - WINDUP_START_MS) / (THROW_START_MS - WINDUP_START_MS))
+          ? Math.min(1, (attackElapsed - WINDUP_START_MS) / (THROW_START_MS - WINDUP_START_MS))
           : 0;
       const throwT =
         attackElapsed !== null && attackElapsed >= THROW_START_MS
           ? Math.min(1, (attackElapsed - THROW_START_MS) / 420)
           : 0;
-      const p1IsHit = Boolean(p2WinsClash && attackElapsed !== null && attackElapsed >= IMPACT_MS);
-      const p2IsHit = Boolean(p1WinsClash && attackElapsed !== null && attackElapsed >= IMPACT_MS);
+
+      const p1TookHit = Boolean(
+        clash &&
+          p2IsSword &&
+          p2WinsClash &&
+          !isParryTie &&
+          shieldOutcome !== 'blocked' &&
+          attackElapsed !== null &&
+          attackElapsed >= IMPACT_MS,
+      );
+      const p2TookHit = Boolean(
+        clash &&
+          p1IsSword &&
+          p1WinsClash &&
+          !isParryTie &&
+          shieldOutcome !== 'blocked' &&
+          attackElapsed !== null &&
+          attackElapsed >= IMPACT_MS,
+      );
       const hitProg =
         attackElapsed !== null && attackElapsed >= IMPACT_MS
           ? Math.min(1, (attackElapsed - IMPACT_MS) / 480)
+          : 0;
+
+      const p1IsKilled = Boolean(koFlag && clash && clash.p1Hands.hpLost > 0 && gs.players.p1.hp <= 0);
+      const p2IsKilled = Boolean(koFlag && clash && clash.p2Hands.hpLost > 0 && gs.players.p2.hp <= 0);
+
+      const p1ShieldBlocking = Boolean(
+        shieldOutcome === 'blocked' &&
+          shieldDefSeat === 'p1' &&
+          attackElapsed !== null &&
+          attackElapsed >= IMPACT_MS - 140 &&
+          attackElapsed <= IMPACT_MS + 420,
+      );
+      const p2ShieldBlocking = Boolean(
+        shieldOutcome === 'blocked' &&
+          shieldDefSeat === 'p2' &&
+          attackElapsed !== null &&
+          attackElapsed >= IMPACT_MS - 140 &&
+          attackElapsed <= IMPACT_MS + 420,
+      );
+
+      const p1ShieldBroken = Boolean(
+        shieldOutcome === 'penetrated' &&
+          shieldDefSeat === 'p1' &&
+          attackElapsed !== null &&
+          attackElapsed >= SHIELD_BREACH_MS,
+      );
+      const p2ShieldBroken = Boolean(
+        shieldOutcome === 'penetrated' &&
+          shieldDefSeat === 'p2' &&
+          attackElapsed !== null &&
+          attackElapsed >= SHIELD_BREACH_MS,
+      );
+      const crackProgress =
+        attackElapsed !== null && attackElapsed >= SHIELD_BREACH_MS
+          ? Math.min(1, (attackElapsed - SHIELD_BREACH_MS) / 360)
           : 0;
 
       const p1Geom = drawStickFigure(ctx, {
@@ -1047,16 +2074,25 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         facing: 1,
         name: gs.players.p1.name,
         stanceLabel: `${info1.code} ${info1.name} (${info1.formulaLabel})`,
-        hasHealOffhand: info1.handKind === 'heal' || p1Healed > 0,
+        handKind: info1.handKind,
         globalTime: now,
         attackElapsed,
-        hasThrownSword: attackElapsed !== null && attackElapsed >= THROW_START_MS,
+        hasThrownSword: p1IsSword && attackElapsed !== null && attackElapsed >= THROW_START_MS,
         windupProgress: windupT,
         throwProgress: throwT,
-        isHit: p1IsHit,
+        isHit: p1TookHit,
         hitProgress: hitProg,
-        isHealing: p1Healed > 0,
+        isShieldBlocking: p1ShieldBlocking,
+        isShieldBroken: p1ShieldBroken,
+        shieldCrackProgress: p1ShieldBroken ? crackProgress : 0,
+        isHealing: info1.handKind === 'heal' || p1Healed > 0,
         isActiveTurnHighlight: gs.phase === 'clash_roll' && gs.clashRollSeat === 'p1',
+        isKilled: p1IsKilled,
+        killVariant,
+        normalHitVariant,
+        prepVariant: p1PrepVariant,
+        blockVariant,
+        healVariant,
       });
 
       const p2Geom = drawStickFigure(ctx, {
@@ -1065,29 +2101,39 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
         facing: -1,
         name: gs.players.p2.name,
         stanceLabel: `${info2.code} ${info2.name} (${info2.formulaLabel})`,
-        hasHealOffhand: info2.handKind === 'heal' || p2Healed > 0,
+        handKind: info2.handKind,
         globalTime: now,
         attackElapsed,
-        hasThrownSword: attackElapsed !== null && attackElapsed >= THROW_START_MS,
+        hasThrownSword: p2IsSword && attackElapsed !== null && attackElapsed >= THROW_START_MS,
         windupProgress: windupT,
         throwProgress: throwT,
-        isHit: p2IsHit,
+        isHit: p2TookHit,
         hitProgress: hitProg,
-        isHealing: p2Healed > 0,
+        isShieldBlocking: p2ShieldBlocking,
+        isShieldBroken: p2ShieldBroken,
+        shieldCrackProgress: p2ShieldBroken ? crackProgress : 0,
+        isHealing: info2.handKind === 'heal' || p2Healed > 0,
         isActiveTurnHighlight: gs.phase === 'clash_roll' && gs.clashRollSeat === 'p2',
+        isKilled: p2IsKilled,
+        killVariant,
+        normalHitVariant,
+        prepVariant: p2PrepVariant,
+        blockVariant,
+        healVariant,
       });
 
-      // Overhead individual dice boxes (1, 2, or 3+ dice based on player's chosen skill)
+      // Overhead individual dice boxes (raised cleanly above stickman name & combat labels)
+      const trayY = Math.max(206, Math.min(p1Geom.headY, p2Geom.headY) - 118);
       const p1Highlight = !clash
         ? 'neutral'
-        : isParryTie
+        : isParryTie || isBothDefensive
         ? 'tie'
         : p1WinsClash
         ? 'win'
         : 'lose';
       const p2Highlight = !clash
         ? 'neutral'
-        : isParryTie
+        : isParryTie || isBothDefensive
         ? 'tie'
         : p2WinsClash
         ? 'win'
@@ -1096,7 +2142,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       drawMultiDiceTray(
         ctx,
         p1Geom.headX,
-        p1Geom.headY - 102,
+        trayY,
         info1.dieMaxes,
         info1.dicePoolLabel,
         roll1,
@@ -1110,7 +2156,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       drawMultiDiceTray(
         ctx,
         p2Geom.headX,
-        p2Geom.headY - 102,
+        trayY,
         info2.dieMaxes,
         info2.dicePoolLabel,
         roll2,
@@ -1122,7 +2168,8 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
       );
 
       // Flying Swords & Impact Physics (Stage 2)
-      if (attackElapsed !== null && clash && attackElapsed >= THROW_START_MS) {
+      // Strictly at most 1 sword per sword-wielder; winning sword sticks into opponent on hit (NO duplicate falling sword!).
+      if (attackElapsed !== null && clash && attackElapsed >= THROW_START_MS && !isBothDefensive) {
         const drawFallingSword = (startX: number, startY: number, dir: -1 | 1, sinceCollisionMs: number) => {
           const sec = Math.max(0, sinceCollisionMs / 1000);
           const vx = dir * 155;
@@ -1144,7 +2191,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
           drawSwordShape(ctx, sx, sy, rot, 1.0);
         };
 
-        const drawSpeedStreaks = (tipX: number, dir: 1 | -1, color: string, length: number) => {
+        const drawSpeedStreaks = (tipX: number, tipY: number, dir: 1 | -1, color: string, length: number) => {
           ctx.save();
           ctx.lineCap = 'round';
           for (let i = -1; i <= 1; i++) {
@@ -1153,58 +2200,97 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
             ctx.strokeStyle = color;
             ctx.lineWidth = i === 0 ? 4.5 : 2.2;
             ctx.beginPath();
-            ctx.moveTo(tipX - dir * len, flightY + offY);
-            ctx.lineTo(tipX - dir * 10, flightY + offY);
+            ctx.moveTo(tipX - dir * len, tipY + offY);
+            ctx.lineTo(tipX - dir * 10, tipY + offY);
             ctx.stroke();
           }
           ctx.restore();
         };
 
-        if (isParryTie) {
-          if (attackElapsed < CENTER_MEET_MS) {
-            const t = easeInOutQuad((attackElapsed - THROW_START_MS) / (CENTER_MEET_MS - THROW_START_MS));
-            const s1x = p1X + 54 + (centerX - 32 - (p1X + 54)) * t;
-            const s2x = p2X - 54 + (centerX + 32 - (p2X - 54)) * t;
-            drawSpeedStreaks(s1x, 1, 'rgba(245, 158, 11, 0.35)', 54);
-            drawSpeedStreaks(s2x, -1, 'rgba(245, 158, 11, 0.35)', 54);
-            drawSwordShape(ctx, s1x, flightY, 0, 1.12, '#F59E0B');
-            drawSwordShape(ctx, s2x, flightY, Math.PI, 1.12, '#F59E0B');
+        if (isSwordVsSword) {
+          if (isParryTie) {
+            if (attackElapsed < CENTER_MEET_MS) {
+              const t = easeInOutQuad((attackElapsed - THROW_START_MS) / (CENTER_MEET_MS - THROW_START_MS));
+              const s1x = p1X + 54 + (centerX - 32 - (p1X + 54)) * t;
+              const s2x = p2X - 54 + (centerX + 32 - (p2X - 54)) * t;
+              drawSpeedStreaks(s1x, flightY, 1, 'rgba(245, 158, 11, 0.35)', 54);
+              drawSpeedStreaks(s2x, flightY, -1, 'rgba(245, 158, 11, 0.35)', 54);
+              drawSwordShape(ctx, s1x, flightY, 0, 1.12, '#F59E0B');
+              drawSwordShape(ctx, s2x, flightY, Math.PI, 1.12, '#F59E0B');
+            } else {
+              const sinceMeet = attackElapsed - CENTER_MEET_MS;
+              drawFallingSword(centerX - 24, flightY, -1, sinceMeet);
+              drawFallingSword(centerX + 24, flightY, 1, sinceMeet);
+            }
           } else {
-            const sinceMeet = attackElapsed - CENTER_MEET_MS;
-            drawFallingSword(centerX - 24, flightY, -1, sinceMeet);
-            drawFallingSword(centerX + 24, flightY, 1, sinceMeet);
+            const winnerIsP1 = p1WinsClash;
+            const winStartX = winnerIsP1 ? p1X + 54 : p2X - 54;
+            const winEndX = winnerIsP1 ? p2X - 28 : p1X + 28;
+            const winTargetY = koFlag ? groundY - 166 : flightY;
+            const winAngle = winnerIsP1 ? (koFlag ? -0.06 : 0) : Math.PI + (koFlag ? 0.06 : 0);
+            const winDir: 1 | -1 = winnerIsP1 ? 1 : -1;
+
+            const loseStartX = winnerIsP1 ? p2X - 54 : p1X + 54;
+            const loseAngle = winnerIsP1 ? Math.PI : 0;
+
+            // Loser's 1 sword: flies to center, deflected and falls to ground
+            if (attackElapsed < CENTER_MEET_MS) {
+              const t = easeInOutQuad((attackElapsed - THROW_START_MS) / (CENTER_MEET_MS - THROW_START_MS));
+              const lx = loseStartX + (centerX - loseStartX) * t;
+              drawSpeedStreaks(lx, flightY, winnerIsP1 ? -1 : 1, 'rgba(100, 116, 139, 0.28)', 38);
+              drawSwordShape(ctx, lx, flightY, loseAngle, 1.0);
+            } else {
+              drawFallingSword(centerX, flightY, winDir, attackElapsed - CENTER_MEET_MS);
+            }
+
+            // Winner's 1 sword: flies to opponent; after IMPACT_MS it is stuck in the stickman (no duplicate falling sword!)
+            if (attackElapsed < IMPACT_MS) {
+              const t = Math.min(1, (attackElapsed - THROW_START_MS) / (IMPACT_MS - THROW_START_MS));
+              const easedT = easeInOutQuad(t);
+              const wx = winStartX + (winEndX - winStartX) * easedT;
+              const wy = flightY + (winTargetY - flightY) * easedT;
+              drawSpeedStreaks(wx, wy, winDir, 'rgba(217, 119, 6, 0.45)', 78);
+              drawSwordShape(ctx, wx, wy, winAngle, 1.24, '#D97706');
+            }
           }
-        } else {
-          const winnerIsP1 = p1WinsClash;
-          const winStartX = winnerIsP1 ? p1X + 54 : p2X - 54;
-          const winEndX = winnerIsP1 ? p2X - 28 : p1X + 28;
-          const winAngle = winnerIsP1 ? 0 : Math.PI;
-          const winDir: 1 | -1 = winnerIsP1 ? 1 : -1;
+        } else if (isSwordVsShield) {
+          // Only ONE sword exists (thrown by the Attack player toward the Shield/Heal defender)
+          const atkIsP1 = p1IsSword;
+          const atkDir: 1 | -1 = atkIsP1 ? 1 : -1;
+          const atkStartX = atkIsP1 ? p1X + 54 : p2X - 54;
+          const defX = atkIsP1 ? p2X : p1X;
+          const shieldHitX = atkIsP1 ? p2X - 46 : p1X + 46;
+          const penEndX = atkIsP1 ? p2X - 24 : p1X + 24;
+          const atkAngle = atkIsP1 ? 0 : Math.PI;
 
-          const loseStartX = winnerIsP1 ? p2X - 54 : p1X + 54;
-          const loseAngle = winnerIsP1 ? Math.PI : 0;
-
-          if (attackElapsed < CENTER_MEET_MS) {
-            const t = easeInOutQuad((attackElapsed - THROW_START_MS) / (CENTER_MEET_MS - THROW_START_MS));
-            const lx = loseStartX + (centerX - loseStartX) * t;
-            drawSpeedStreaks(lx, winnerIsP1 ? -1 : 1, 'rgba(100, 116, 139, 0.28)', 38);
-            drawSwordShape(ctx, lx, flightY, loseAngle, 1.0);
+          if (shieldOutcome === 'blocked') {
+            if (attackElapsed < IMPACT_MS) {
+              const t = Math.min(1, (attackElapsed - THROW_START_MS) / (IMPACT_MS - THROW_START_MS));
+              const sx = atkStartX + (shieldHitX - atkStartX) * easeInOutQuad(t);
+              drawSpeedStreaks(sx, flightY, atkDir, 'rgba(217, 119, 6, 0.4)', 64);
+              drawSwordShape(ctx, sx, flightY, atkAngle, 1.18, '#D97706');
+            } else {
+              // Sword hits the shield and bounces/falls cleanly to ground
+              drawFallingSword(shieldHitX, flightY, -atkDir as -1 | 1, attackElapsed - IMPACT_MS);
+            }
           } else {
-            drawFallingSword(centerX, flightY, winDir, attackElapsed - CENTER_MEET_MS);
+            // Penetrated: sword smashes through shield and sticks into the stickman at IMPACT_MS
+            const penTargetY = koFlag ? groundY - 166 : flightY;
+            if (attackElapsed < IMPACT_MS) {
+              const t = Math.min(1, (attackElapsed - THROW_START_MS) / (IMPACT_MS - THROW_START_MS));
+              const easedT = easeInOutQuad(t);
+              const sx = atkStartX + (penEndX - atkStartX) * easedT;
+              const sy = flightY + (penTargetY - flightY) * easedT;
+              drawSpeedStreaks(sx, sy, atkDir, 'rgba(220, 38, 38, 0.45)', 78);
+              drawSwordShape(ctx, sx, sy, atkAngle, 1.24, '#DC2626');
+            }
+            // Note: no drawFallingSword after IMPACT_MS because the sword is stuck in the stickman!
           }
-
-          if (attackElapsed <= IMPACT_MS + 110) {
-            const t = Math.min(1, (attackElapsed - THROW_START_MS) / (IMPACT_MS - THROW_START_MS));
-            const wx = winStartX + (winEndX - winStartX) * easeInOutQuad(t);
-            drawSpeedStreaks(wx, winDir, 'rgba(217, 119, 6, 0.45)', 78);
-            drawSwordShape(ctx, wx, flightY, winAngle, 1.24, '#D97706');
-          } else {
-            drawFallingSword(winEndX, flightY, winnerIsP1 ? -1 : 1, attackElapsed - (IMPACT_MS + 110));
-          }
+          void defX;
         }
 
         const sinceCenter = attackElapsed - CENTER_MEET_MS;
-        if (sinceCenter >= 0 && sinceCenter < 240) {
+        if (isSwordVsSword && sinceCenter >= 0 && sinceCenter < 240) {
           const t = sinceCenter / 240;
           const alpha = 1 - t;
           ctx.save();
@@ -1250,25 +2336,20 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
           ctx.restore();
         }
 
-        if (flagsRef.current.impactBurst && !isParryTie && (p1WinsClash || p2WinsClash)) {
+        if (
+          flagsRef.current.impactBurst &&
+          !isBothDefensive &&
+          !isParryTie &&
+          shieldOutcome !== 'blocked' &&
+          (p1WinsClash || p2WinsClash)
+        ) {
           const sinceHit = attackElapsed - IMPACT_MS;
-          if (sinceHit >= 0 && sinceHit < 450) {
-            const t = sinceHit / 450;
-            const alpha = 1 - t;
-            const targetX = p1WinsClash ? p2X : p1X;
-
-            ctx.save();
-            ctx.strokeStyle = `rgba(220, 38, 38, ${alpha})`;
-            ctx.lineWidth = 8.5 * (1 - t * 0.45);
-            ctx.lineCap = 'round';
-            const r = 42 + t * 22;
-            ctx.beginPath();
-            ctx.moveTo(targetX - r, flightY - r * 0.85);
-            ctx.lineTo(targetX + r, flightY + r * 0.85);
-            ctx.moveTo(targetX + r * 0.72, flightY - r * 0.72);
-            ctx.lineTo(targetX - r * 0.72, flightY + r * 0.72);
-            ctx.stroke();
-            ctx.restore();
+          const targetX = p1WinsClash ? p2X : p1X;
+          const targetFacing: 1 | -1 = p1WinsClash ? -1 : 1;
+          if (koFlag) {
+            drawKillVariantVfx(ctx, targetX, groundY, targetFacing, killVariant, sinceHit);
+          } else {
+            drawNormalHitVariantVfx(ctx, targetX, groundY, targetFacing, normalHitVariant, sinceHit);
           }
         }
       }
@@ -1329,12 +2410,12 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
             continue;
           }
           const t = age / fl.duration;
-          const yOff = easeOutCubic(t) * 48;
+          const yOff = easeOutCubic(t) * 18;
           const alpha = t > 0.72 ? (1 - t) / 0.28 : 1;
 
           ctx.save();
           ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-          ctx.font = '900 34px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.font = '900 30px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.lineWidth = 6;
@@ -1344,12 +2425,12 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
           ctx.fillText(fl.text, fl.x, fl.y - yOff);
 
           if (fl.subText) {
-            ctx.font = '800 14px system-ui, -apple-system, sans-serif';
+            ctx.font = '800 12px system-ui, -apple-system, sans-serif';
             ctx.lineWidth = 4;
             ctx.strokeStyle = '#FFFFFF';
-            ctx.strokeText(fl.subText, fl.x, fl.y - yOff + 28);
+            ctx.strokeText(fl.subText, fl.x, fl.y - yOff + 24);
             ctx.fillStyle = '#334155';
-            ctx.fillText(fl.subText, fl.x, fl.y - yOff + 28);
+            ctx.fillText(fl.subText, fl.x, fl.y - yOff + 24);
           }
           ctx.restore();
         }
@@ -1416,8 +2497,14 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
             </div>
           ) : clashOutcome ? (
             <div className="font-display text-sm sm:text-base font-extrabold text-rose-700 mt-0.5">
-              {clashOutcome.isSwordTie
+              {clashOutcome.shieldOutcome === 'blocked'
+                ? `Shield Blocked! (${clashOutcome.shieldDefenderSeat === 'p1' ? gameState.players.p1.name : gameState.players.p2.name} deflected ${clashOutcome.damageBlocked ?? 0} DMG)`
+                : clashOutcome.shieldOutcome === 'penetrated'
+                ? `Shield Penetrated! ${clashOutcome.winnerSeat === 'p1' ? gameState.players.p1.name : gameState.players.p2.name} breaks through (${clashOutcome.damageDealt} DMG)!`
+                : clashOutcome.isSwordTie
                 ? 'Clash Draw / Parried!'
+                : clashOutcome.winnerSeat === 'tie'
+                ? 'Defensive Standoff!'
                 : `${clashOutcome.winnerSeat === 'p1' ? gameState.players.p1.name : gameState.players.p2.name} Wins the Clash!`}
             </div>
           ) : (

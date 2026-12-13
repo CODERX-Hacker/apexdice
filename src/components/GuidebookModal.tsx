@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, HeartPulse, Search, ShieldAlert, Sword, X } from 'lucide-react';
+import { BookOpen, CheckCircle2, FlaskConical, Search, Shield, ShieldAlert, Sword, X } from 'lucide-react';
 import { ATTACK_CATALOG, STARTER_ATTACK } from '../game/catalog';
 
 interface GuidebookModalProps {
@@ -114,14 +114,12 @@ export const GuidebookModal: React.FC<GuidebookModalProps> = ({ open, onClose })
 
                 <div className="rounded-xl bg-rose-50/60 border border-rose-300 p-4 space-y-2">
                   <h3 className="font-display text-base font-bold text-rose-800">
-                    3. Classic Difference-of-2 Clash Rule
+                    3. Attack (Sword), Block (Shield) &amp; Heal (Potion + Shield)
                   </h3>
                   <p>
-                    Both players roll simultaneously and watch the Stick-Figure Arena clash!
-                    <br />• <strong>Same (2 vs 2) or Diff 1 (2 vs 3):</strong> Swords parry mid-air
-                    for <strong>No Damage</strong>!
-                    <br />• <strong>Diff 2+ (2 vs 4):</strong> Higher sword slices through and deals
-                    damage (+1 at 2-Streak, +2 at 3+ Streak)!
+                    • <strong>Sword vs Sword:</strong> Diff 0–1 parries for <strong>0 DMG</strong>; Diff 2+ hits directly and sticks!
+                    <br />• <strong>Shield Block:</strong> Deflects any Attack ≤ your Shield roll (sword bounces &amp; falls). If Attack &gt; Shield, the Shield breaks and excess damage hits!
+                    <br />• <strong>Heal:</strong> Drinks a glowing Potion (+HP) while holding a Shield to guard!
                   </p>
                 </div>
 
@@ -194,8 +192,13 @@ export const GuidebookModal: React.FC<GuidebookModalProps> = ({ open, onClose })
                   >
                     <div className="flex items-baseline justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        {atk.handKind === 'heal' ? (
-                          <HeartPulse className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                        {atk.handKind === 'shield' ? (
+                          <Shield className="w-3.5 h-3.5 text-sky-600" aria-hidden="true" />
+                        ) : atk.handKind === 'heal' ? (
+                          <span className="inline-flex items-center gap-0.5 text-emerald-600">
+                            <FlaskConical className="w-3.5 h-3.5" aria-hidden="true" />
+                            <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+                          </span>
                         ) : (
                           <Sword className="w-3.5 h-3.5 text-rose-600" aria-hidden="true" />
                         )}
@@ -241,10 +244,12 @@ export const GuidebookModal: React.FC<GuidebookModalProps> = ({ open, onClose })
                     keeps your Random 3 Active Loadout lethal every round.
                   </li>
                   <li>
-                    <strong>Mix Heal Skills into Your Active 3:</strong> Moves like{' '}
-                    <span className="font-mono font-bold">1.4 Leech Tap</span> or{' '}
-                    <span className="font-mono font-bold">4.4 Solar Drain</span> restore HP while
-                    still throwing a sword in the clash!
+                    <strong>Mix Attack, Block &amp; Heal into Your Active 3:</strong> Moves like{' '}
+                    <span className="font-mono font-bold">1.2 Iron Buckler</span> (Shield Block)
+                    deflect swords, while{' '}
+                    <span className="font-mono font-bold">1.4 Vital Potion</span> and{' '}
+                    <span className="font-mono font-bold">4.4 Solar Elixir</span> restore HP while
+                    raising a Shield!
                   </li>
                 </ul>
               </div>

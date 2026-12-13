@@ -1,6 +1,6 @@
 {
-  "name": "Apex Dice: Tri-Shop Arena",
-  "description": "Two-player tabletop dice combat arena with triangular shop dice, decimal action upgrades (1.1–4.5), cube D6 battle rolls, AI opponent, guided tutor, custom rulesets, and real-time online room codes.",
+  "name": "DiceFight",
+  "description": "Two-player tactical dice combat arena with triangular shop dice, decimal action upgrades (1.1–4.5), stepped multi-dice battle rolls, AI opponent, guided tutor, custom rulesets, rich VFX animations, and real-time online room codes.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

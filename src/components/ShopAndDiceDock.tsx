@@ -117,15 +117,23 @@ export const BattleBar: React.FC<BattleBarProps> = ({
               <div
                 data-testid="clash-verdict"
                 className={`font-display text-sm font-extrabold ${
-                  clash.winnerSeat === 'tie'
+                  clash.shieldOutcome === 'blocked'
+                    ? 'text-sky-700'
+                    : clash.winnerSeat === 'tie'
                     ? 'text-amber-700'
                     : clash.winnerSeat === 'p1'
                     ? 'text-amber-700'
                     : 'text-rose-700'
                 }`}
               >
-                {clash.winnerSeat === 'tie'
+                {clash.shieldOutcome === 'blocked'
+                  ? `Shield Blocked (${clash.damageBlocked ?? 0} Deflected)`
+                  : clash.shieldOutcome === 'penetrated'
+                  ? `Shield Penetrated! ${clash.winnerSeat === 'p1' ? p1.name : p2.name} deals ${clash.damageDealt} DMG`
+                  : clash.isSwordTie
                   ? 'Clash Parried (Diff < 2)'
+                  : clash.winnerSeat === 'tie'
+                  ? 'Defensive Standoff (0 DMG)'
                   : clash.winnerSeat === 'p1'
                   ? `${p1.name} deals ${clash.damageDealt} DMG`
                   : `${p2.name} deals ${clash.damageDealt} DMG`}
@@ -212,8 +220,8 @@ export const BattleBar: React.FC<BattleBarProps> = ({
               <Swords className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
               <span className="font-bold text-slate-900">Clash Rule:</span>
               <span>
-                Same (2 vs 2) or Diff 1 (2 vs 3) = <strong>No Damage</strong> · Diff 2+ (2 vs 4) ={' '}
-                <strong>Higher deals damage</strong>
+                <strong>Sword vs Sword:</strong> Diff 2+ hits · <strong>Shield / Heal:</strong>{' '}
+                Blocks Attack ≤ Roll (Attack &gt; Shield penetrates!)
               </span>
               {state.roundModifier !== 'standard' && (
                 <span className="text-indigo-700 font-bold">· {modSpec.name}</span>

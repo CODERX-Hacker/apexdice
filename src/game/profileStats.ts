@@ -8,7 +8,20 @@ export type AvatarId =
   | 'dice'
   | 'phoenix'
   | 'titan'
-  | 'wolf';
+  | 'wolf'
+  | 'cyber'
+  | 'sovereign';
+
+export type GameRole = 'player' | 'kid' | 'vip' | 'moderator' | 'operator' | 'admin';
+
+export type NameStyleId =
+  | 'default'
+  | 'gold'
+  | 'emerald'
+  | 'crimson'
+  | 'violet'
+  | 'cyber'
+  | 'royal';
 
 export type AccountType = 'google' | 'guest';
 
@@ -16,6 +29,7 @@ export interface AvatarOption {
   id: AvatarId;
   label: string;
   accentHex: string;
+  adminOnly?: boolean;
 }
 
 export const AVATAR_OPTIONS: AvatarOption[] = [
@@ -27,7 +41,200 @@ export const AVATAR_OPTIONS: AvatarOption[] = [
   { id: 'phoenix', label: 'Solar Crest', accentHex: '#B45309' },
   { id: 'titan', label: 'Emerald Sentinel', accentHex: '#059669' },
   { id: 'wolf', label: 'Shadow Fang', accentHex: '#475569' },
+  { id: 'cyber', label: 'Neon Visor', accentHex: '#0891B2' },
+  { id: 'sovereign', label: 'Supreme Trident (Admin)', accentHex: '#991B1B', adminOnly: true },
 ];
+
+export interface GameRoleSpec {
+  id: GameRole;
+  label: string;
+  shortTag: string;
+  powerSummary: string;
+  badgeLightClass: string;
+  badgeDarkClass: string;
+  bonusMaxHp: number;
+  bonusStartingCredits: number;
+  attackPowerBonus: number;
+  shieldPowerBonus: number;
+  healPowerBonus: number;
+  canModerateRooms: boolean;
+  isAdminPanelAccess: boolean;
+}
+
+export const GAME_ROLES: GameRoleSpec[] = [
+  {
+    id: 'player',
+    label: 'Player',
+    shortTag: 'Player',
+    powerSummary: 'Standard arena rules · Balanced start',
+    badgeLightClass: 'bg-slate-100 text-slate-700 border-slate-300',
+    badgeDarkClass: 'bg-slate-800 text-slate-200 border-slate-600',
+    bonusMaxHp: 0,
+    bonusStartingCredits: 0,
+    attackPowerBonus: 0,
+    shieldPowerBonus: 0,
+    healPowerBonus: 0,
+    canModerateRooms: false,
+    isAdminPanelAccess: false,
+  },
+  {
+    id: 'kid',
+    label: 'Kid',
+    shortTag: 'Kid',
+    powerSummary: '+4 Starting HP · Junior Shield Guard perk',
+    badgeLightClass: 'bg-sky-100 text-sky-800 border-sky-300',
+    badgeDarkClass: 'bg-sky-500/20 text-sky-200 border-sky-400/40',
+    bonusMaxHp: 4,
+    bonusStartingCredits: 0,
+    attackPowerBonus: 0,
+    shieldPowerBonus: 0,
+    healPowerBonus: 1,
+    canModerateRooms: false,
+    isAdminPanelAccess: false,
+  },
+  {
+    id: 'vip',
+    label: 'VIP',
+    shortTag: 'VIP',
+    powerSummary: '+1 Starting Credit · Golden VIP perk',
+    badgeLightClass: 'bg-amber-100 text-amber-900 border-amber-300',
+    badgeDarkClass: 'bg-amber-500/20 text-amber-200 border-amber-400/40',
+    bonusMaxHp: 0,
+    bonusStartingCredits: 1,
+    attackPowerBonus: 0,
+    shieldPowerBonus: 0,
+    healPowerBonus: 0,
+    canModerateRooms: false,
+    isAdminPanelAccess: false,
+  },
+  {
+    id: 'moderator',
+    label: 'Moderator',
+    shortTag: 'Mod',
+    powerSummary: '+1 Shield Power · Can close stuck online rooms',
+    badgeLightClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+    badgeDarkClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40',
+    bonusMaxHp: 0,
+    bonusStartingCredits: 0,
+    attackPowerBonus: 0,
+    shieldPowerBonus: 1,
+    healPowerBonus: 0,
+    canModerateRooms: true,
+    isAdminPanelAccess: false,
+  },
+  {
+    id: 'operator',
+    label: 'Operator',
+    shortTag: 'OP',
+    powerSummary: '+1 Sword · +1 Shield · +1 Start CR · Room Operator',
+    badgeLightClass: 'bg-violet-100 text-violet-800 border-violet-300',
+    badgeDarkClass: 'bg-violet-500/20 text-violet-200 border-violet-400/40',
+    bonusMaxHp: 0,
+    bonusStartingCredits: 1,
+    attackPowerBonus: 1,
+    shieldPowerBonus: 1,
+    healPowerBonus: 0,
+    canModerateRooms: true,
+    isAdminPanelAccess: false,
+  },
+  {
+    id: 'admin',
+    label: 'Supreme Admin',
+    shortTag: 'Admin',
+    powerSummary: '+2 Sword · +2 Shield · +2 CR · Exclusive Avatar',
+    badgeLightClass: 'bg-rose-100 text-rose-900 border-rose-300',
+    badgeDarkClass: 'bg-rose-500/25 text-amber-200 border-amber-400/60',
+    bonusMaxHp: 5,
+    bonusStartingCredits: 2,
+    attackPowerBonus: 2,
+    shieldPowerBonus: 2,
+    healPowerBonus: 1,
+    canModerateRooms: true,
+    isAdminPanelAccess: true,
+  },
+];
+
+export function sanitizeRole(raw?: string | null): GameRole {
+  const valid = GAME_ROLES.some((r) => r.id === raw);
+  return (valid ? raw : 'player') as GameRole;
+}
+
+export function getRoleSpec(role?: string | null): GameRoleSpec {
+  const safe = sanitizeRole(role);
+  return GAME_ROLES.find((r) => r.id === safe) ?? GAME_ROLES[0];
+}
+
+export interface NameStyleOption {
+  id: NameStyleId;
+  label: string;
+  lightClass: string;
+  darkClass: string;
+  swatchClass: string;
+  adminOnly?: boolean;
+}
+
+export const NAME_STYLE_OPTIONS: NameStyleOption[] = [
+  {
+    id: 'default',
+    label: 'Classic',
+    lightClass: 'text-slate-900',
+    darkClass: 'text-[#F6F1E5]',
+    swatchClass: 'bg-slate-700',
+  },
+  {
+    id: 'gold',
+    label: 'Solar Gold',
+    lightClass: 'text-amber-700',
+    darkClass: 'text-amber-300',
+    swatchClass: 'bg-amber-500',
+  },
+  {
+    id: 'emerald',
+    label: 'Jade Emerald',
+    lightClass: 'text-emerald-700',
+    darkClass: 'text-emerald-300',
+    swatchClass: 'bg-emerald-500',
+  },
+  {
+    id: 'crimson',
+    label: 'Crimson Blade',
+    lightClass: 'text-rose-700',
+    darkClass: 'text-rose-300',
+    swatchClass: 'bg-rose-600',
+  },
+  {
+    id: 'violet',
+    label: 'Arcane Violet',
+    lightClass: 'text-violet-700',
+    darkClass: 'text-violet-300',
+    swatchClass: 'bg-violet-600',
+  },
+  {
+    id: 'cyber',
+    label: 'Cyber Cyan',
+    lightClass: 'text-cyan-700',
+    darkClass: 'text-cyan-300',
+    swatchClass: 'bg-cyan-500',
+  },
+  {
+    id: 'royal',
+    label: 'Royal Imperial',
+    lightClass: 'bg-gradient-to-r from-amber-600 via-rose-600 to-amber-700 bg-clip-text text-transparent',
+    darkClass: 'bg-gradient-to-r from-amber-300 via-rose-300 to-amber-200 bg-clip-text text-transparent',
+    swatchClass: 'bg-gradient-to-r from-amber-500 to-rose-600',
+    adminOnly: true,
+  },
+];
+
+export function sanitizeNameStyle(raw?: string | null): NameStyleId {
+  const valid = NAME_STYLE_OPTIONS.some((s) => s.id === raw);
+  return (valid ? raw : 'default') as NameStyleId;
+}
+
+export function getNameStyleSpec(styleId?: string | null): NameStyleOption {
+  const safe = sanitizeNameStyle(styleId);
+  return NAME_STYLE_OPTIONS.find((s) => s.id === safe) ?? NAME_STYLE_OPTIONS[0];
+}
 
 export const TITLE_TAGS = [
   'Arena Challenger',
@@ -38,6 +245,7 @@ export const TITLE_TAGS = [
   'Crimson Striker',
   'Shadow Roller',
   'Grand Tactician',
+  'Supreme Admin',
 ] as const;
 
 export const ADMIN_EMAIL = 'minecraft132985@gmail.com';
@@ -62,10 +270,112 @@ export function isFirebaseAdminUser(user?: {
   return false;
 }
 
+export interface CharmSpec {
+  id: string;
+  name: string;
+  shortPerk: string;
+  description: string;
+  unlockHint: string;
+  tierLuckBoost: number;
+  bonusStartingCredits: number;
+  swordPowerBonus: number;
+  shieldPowerBonus: number;
+  healPowerBonus: number;
+  milestoneCheck: (p: PlayerProfile) => boolean;
+}
+
+export const CHARM_CATALOG: CharmSpec[] = [
+  {
+    id: 'lucky_clover',
+    name: 'Lucky Clover',
+    shortPerk: '+55% Shop Tier Luck',
+    description: 'Increases the odds of spinning Tier 3–4 moves in the Triangular Die Shop.',
+    unlockHint: 'Win 1 match or Charm Drop',
+    tierLuckBoost: 0.55,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 0,
+    shieldPowerBonus: 0,
+    healPowerBonus: 0,
+    milestoneCheck: (p) => p.matchesWon >= 1,
+  },
+  {
+    id: 'gilded_coin',
+    name: 'Gilded Coin',
+    shortPerk: '+1 Starting Credit',
+    description: 'Start every match with +1 bonus Credit in your purse.',
+    unlockHint: 'Win 3 matches or Charm Drop',
+    tierLuckBoost: 0,
+    bonusStartingCredits: 1,
+    swordPowerBonus: 0,
+    shieldPowerBonus: 0,
+    healPowerBonus: 0,
+    milestoneCheck: (p) => p.matchesWon >= 3,
+  },
+  {
+    id: 'iron_aegis',
+    name: 'Iron Aegis',
+    shortPerk: '+1 Shield Power',
+    description: 'Adds +1 roll power whenever you guard with a Block or Heal skill.',
+    unlockHint: 'Block 40+ damage or Charm Drop',
+    tierLuckBoost: 0,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 0,
+    shieldPowerBonus: 1,
+    healPowerBonus: 0,
+    milestoneCheck: (p) => p.totalDamageBlocked >= 40,
+  },
+  {
+    id: 'emerald_vial',
+    name: 'Emerald Vial',
+    shortPerk: '+1 Potion Heal',
+    description: 'Restores +1 extra HP whenever you use a Potion + Shield skill.',
+    unlockHint: 'Heal 25+ HP or Charm Drop',
+    tierLuckBoost: 0,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 0,
+    shieldPowerBonus: 0,
+    healPowerBonus: 1,
+    milestoneCheck: (p) => p.totalHealed >= 25,
+  },
+  {
+    id: 'crimson_edge',
+    name: 'Crimson Edge',
+    shortPerk: '+1 Sword Power',
+    description: 'Adds +1 roll power to every Sword Attack skill.',
+    unlockHint: 'Reach 10 Career KOs or Charm Drop',
+    tierLuckBoost: 0,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 1,
+    shieldPowerBonus: 0,
+    healPowerBonus: 0,
+    milestoneCheck: (p) => p.kills >= 10,
+  },
+  {
+    id: 'apex_crown',
+    name: 'Apex Crown',
+    shortPerk: '+35% Luck · +1 Start CR',
+    description: 'Royal charm blending Shop Tier Luck and +1 Starting Credit.',
+    unlockHint: 'Reach 1600 MMR or 5-Win Streak',
+    tierLuckBoost: 0.35,
+    bonusStartingCredits: 1,
+    swordPowerBonus: 0,
+    shieldPowerBonus: 0,
+    healPowerBonus: 0,
+    milestoneCheck: (p) => p.rating >= 1600 || p.bestWinStreak >= 5,
+  },
+];
+
+export function getCharmSpec(charmId?: string | null): CharmSpec | null {
+  if (!charmId) return null;
+  return CHARM_CATALOG.find((c) => c.id === charmId) ?? null;
+}
+
 export interface PlayerProfile {
   uid: string;
   displayName: string;
   titleTag: string;
+  nameStyle?: NameStyleId;
+  role?: GameRole;
   avatarId: AvatarId;
   accountType: AccountType;
   isPublic: boolean;
@@ -88,6 +398,8 @@ export interface PlayerProfile {
   coinTossTotal: number;
   favoriteSkill: string;
   unlockedBadges: string[];
+  unlockedCharms: string[];
+  equippedCharmId: string | null;
   isBanned?: boolean;
   banReason?: string;
   adminNote?: string;
@@ -103,6 +415,9 @@ export interface ArenaGlobalConfig {
   defaultStartingCredits: number;
   defaultCreditsPerTurn: number;
   defaultTargetWins: number;
+  charmsEnabled: boolean;
+  charmDropRatePct: number;
+  strongMoveRarityBias: number;
   updatedBy: string;
   updatedAtMs: number;
 }
@@ -115,6 +430,9 @@ export const DEFAULT_ARENA_GLOBAL_CONFIG: ArenaGlobalConfig = {
   defaultStartingCredits: 3,
   defaultCreditsPerTurn: 3,
   defaultTargetWins: 3,
+  charmsEnabled: true,
+  charmDropRatePct: 35,
+  strongMoveRarityBias: 70,
   updatedBy: '',
   updatedAtMs: 0,
 };
@@ -128,6 +446,9 @@ export function sanitizeArenaGlobalConfig(input: Partial<ArenaGlobalConfig>): Ar
     defaultStartingCredits: Math.max(0, Math.min(20, Math.round(Number(input.defaultStartingCredits ?? 3)))),
     defaultCreditsPerTurn: Math.max(1, Math.min(10, Math.round(Number(input.defaultCreditsPerTurn ?? 3)))),
     defaultTargetWins: Math.max(1, Math.min(10, Math.round(Number(input.defaultTargetWins ?? 3)))),
+    charmsEnabled: input.charmsEnabled !== false,
+    charmDropRatePct: Math.max(0, Math.min(100, Math.round(Number(input.charmDropRatePct ?? 35)))),
+    strongMoveRarityBias: Math.max(0, Math.min(100, Math.round(Number(input.strongMoveRarityBias ?? 70)))),
     updatedBy: String(input.updatedBy ?? '').trim().slice(0, 80),
     updatedAtMs: Math.max(0, Math.round(Number(input.updatedAtMs ?? Date.now()))),
   };
@@ -264,9 +585,11 @@ export function sanitizeDisplayName(raw: string, fallback = 'Guest Duelist'): st
   return cleaned.length >= 1 ? cleaned : fallback;
 }
 
-export function sanitizeAvatarId(raw: string): AvatarId {
-  const valid = AVATAR_OPTIONS.some((a) => a.id === raw);
-  return (valid ? raw : 'dice') as AvatarId;
+export function sanitizeAvatarId(raw: string, allowAdminExclusive = true): AvatarId {
+  const opt = AVATAR_OPTIONS.find((a) => a.id === raw);
+  if (!opt) return 'dice';
+  if (opt.adminOnly && !allowAdminExclusive) return 'crown';
+  return opt.id;
 }
 
 export function createDefaultProfile(params: {
@@ -274,13 +597,21 @@ export function createDefaultProfile(params: {
   displayName?: string;
   accountType: AccountType;
   avatarId?: AvatarId;
+  role?: GameRole;
+  nameStyle?: NameStyleId;
 }): PlayerProfile {
   const fallback = params.accountType === 'guest' ? 'Guest Duelist' : 'Arena Duelist';
+  const role = sanitizeRole(params.role);
   return {
     uid: params.uid,
     displayName: sanitizeDisplayName(params.displayName ?? '', fallback),
     titleTag: params.accountType === 'guest' ? 'Arena Challenger' : 'Brass Tactician',
-    avatarId: params.avatarId ?? (params.accountType === 'guest' ? 'dice' : 'crown'),
+    nameStyle: sanitizeNameStyle(params.nameStyle),
+    role,
+    avatarId: sanitizeAvatarId(
+      params.avatarId ?? (params.accountType === 'guest' ? 'dice' : 'crown'),
+      role === 'admin',
+    ),
     accountType: params.accountType,
     isPublic: true,
     rating: 1000,
@@ -302,6 +633,8 @@ export function createDefaultProfile(params: {
     coinTossTotal: 0,
     favoriteSkill: '0.0',
     unlockedBadges: [],
+    unlockedCharms: [],
+    equippedCharmId: null,
     isBanned: false,
     banReason: '',
     adminNote: '',
@@ -309,6 +642,70 @@ export function createDefaultProfile(params: {
     lastMode: 'lobby',
   };
 }
+
+export function buildMaxedProfileStats(
+  base: PlayerProfile,
+  displayNameOverride?: string,
+  options?: { asAdminOwner?: boolean },
+): PlayerProfile {
+  const asAdminOwner = options?.asAdminOwner ?? base.role === 'admin';
+  return {
+    ...base,
+    displayName: displayNameOverride ? sanitizeDisplayName(displayNameOverride, base.displayName) : base.displayName,
+    titleTag: asAdminOwner ? 'Supreme Admin' : 'Grand Tactician',
+    nameStyle: asAdminOwner ? 'royal' : sanitizeNameStyle(base.nameStyle ?? 'gold'),
+    role: asAdminOwner ? 'admin' : sanitizeRole(base.role),
+    avatarId: asAdminOwner ? 'sovereign' : sanitizeAvatarId(base.avatarId, false),
+    isPublic: true,
+    rating: Math.max(base.rating, 2950),
+    matchesPlayed: Math.max(base.matchesPlayed, 128),
+    matchesWon: Math.max(base.matchesWon, 118),
+    matchesLost: Math.max(base.matchesLost, 10),
+    kills: Math.max(base.kills, 354),
+    deaths: Math.max(base.deaths, 32),
+    clashesPlayed: Math.max(base.clashesPlayed, 712),
+    clashesWon: Math.max(base.clashesWon, 540),
+    clashesParried: Math.max(base.clashesParried, 96),
+    totalDamageDealt: Math.max(base.totalDamageDealt, 4920),
+    totalDamageBlocked: Math.max(base.totalDamageBlocked, 1340),
+    totalHealed: Math.max(base.totalHealed, 640),
+    biggestRoll: Math.max(base.biggestRoll, 24),
+    bestWinStreak: Math.max(base.bestWinStreak, 24),
+    currentWinStreak: Math.max(base.currentWinStreak, 12),
+    coinTossWins: Math.max(base.coinTossWins, 92),
+    coinTossTotal: Math.max(base.coinTossTotal, 128),
+    favoriteSkill: base.favoriteSkill && base.favoriteSkill !== '0.0' ? base.favoriteSkill : '4.1',
+    unlockedBadges: CAREER_BADGES.map((b) => b.id),
+    unlockedCharms: CHARM_CATALOG.map((c) => c.id),
+    equippedCharmId: base.equippedCharmId ?? 'apex_crown',
+    isBanned: false,
+  };
+}
+
+export const OWNER_DISPLAY_NAME = 'Krishna';
+
+export function isOwnerChampProfile(profile: PlayerProfile): boolean {
+  const lower = profile.displayName.trim().toLowerCase();
+  return (
+    profile.uid === 'owner_minecraft132985' ||
+    profile.role === 'admin' ||
+    lower === 'krishna' ||
+    lower.startsWith('minecraft132985')
+  );
+}
+
+export const OWNER_LEADERBOARD_SEED: PlayerProfile = buildMaxedProfileStats(
+  createDefaultProfile({
+    uid: 'owner_minecraft132985',
+    displayName: OWNER_DISPLAY_NAME,
+    accountType: 'google',
+    avatarId: 'sovereign',
+    role: 'admin',
+    nameStyle: 'royal',
+  }),
+  OWNER_DISPLAY_NAME,
+  { asAdminOwner: true },
+);
 
 export function computeKdRatio(kills: number, deaths: number): number {
   if (kills <= 0) return 0;
@@ -370,6 +767,42 @@ export function evaluateUnlockedBadges(profile: PlayerProfile): string[] {
     }
   }
   return Array.from(existing).slice(0, 20);
+}
+
+export function evaluateUnlockedCharms(
+  profile: PlayerProfile,
+  options: {
+    won?: boolean;
+    charmsEnabled?: boolean;
+    charmDropRatePct?: number;
+    rng?: () => number;
+  } = {},
+): string[] {
+  const existing = new Set(profile.unlockedCharms ?? []);
+  if (options.charmsEnabled === false) {
+    return Array.from(existing).slice(0, 12);
+  }
+
+  for (const charm of CHARM_CATALOG) {
+    if (charm.milestoneCheck(profile)) {
+      existing.add(charm.id);
+    }
+  }
+
+  // Periodic Charm Drop when winning a match
+  const dropRate = Math.max(0, Math.min(100, options.charmDropRatePct ?? 35)) / 100;
+  if (options.won && dropRate > 0) {
+    const locked = CHARM_CATALOG.filter((c) => !existing.has(c.id));
+    if (locked.length > 0) {
+      const rng = options.rng ?? Math.random;
+      if (rng() < dropRate) {
+        const picked = locked[Math.floor(rng() * locked.length)];
+        if (picked) existing.add(picked.id);
+      }
+    }
+  }
+
+  return Array.from(existing).slice(0, 12);
 }
 
 export interface MilestoneSpec {
@@ -450,6 +883,9 @@ export interface MatchOutcomePayload {
   totalClashes: number;
   seatTelemetry: SeatMatchTelemetry;
   nowMs?: number;
+  charmsEnabled?: boolean;
+  charmDropRatePct?: number;
+  rng?: () => number;
 }
 
 export interface AppliedMatchResult {
@@ -457,6 +893,7 @@ export interface AppliedMatchResult {
   historyEntry: MatchHistoryEntry;
   ratingDelta: number;
   newlyUnlockedBadges: BadgeSpec[];
+  newlyUnlockedCharms: CharmSpec[];
 }
 
 export function applyMatchToProfile(
@@ -497,14 +934,31 @@ export function applyMatchToProfile(
     coinTossWins: clampInt(profile.coinTossWins + (seatTelemetry.coinTossWon ? 1 : 0), 0, 100000),
     coinTossTotal: clampInt(profile.coinTossTotal + 1, 0, 100000),
     favoriteSkill: pickFavoriteSkillFromCounts(seatTelemetry.skillCounts, profile.favoriteSkill),
+    unlockedCharms: [...(profile.unlockedCharms ?? [])],
+    equippedCharmId: profile.equippedCharmId ?? null,
   };
 
   const prevSet = new Set(profile.unlockedBadges);
   const nextBadges = evaluateUnlockedBadges(candidate);
   candidate.unlockedBadges = nextBadges;
 
+  const prevCharmSet = new Set(profile.unlockedCharms ?? []);
+  const nextCharms = evaluateUnlockedCharms(candidate, {
+    won: payload.won,
+    charmsEnabled: payload.charmsEnabled,
+    charmDropRatePct: payload.charmDropRatePct,
+    rng: payload.rng,
+  });
+  candidate.unlockedCharms = nextCharms;
+  if (!candidate.equippedCharmId && nextCharms.length > 0) {
+    candidate.equippedCharmId = nextCharms[0];
+  }
+
   const newlyUnlockedBadges = CAREER_BADGES.filter(
     (b) => nextBadges.includes(b.id) && !prevSet.has(b.id),
+  );
+  const newlyUnlockedCharms = CHARM_CATALOG.filter(
+    (c) => nextCharms.includes(c.id) && !prevCharmSet.has(c.id),
   );
 
   const historyEntry: MatchHistoryEntry = {
@@ -528,6 +982,7 @@ export function applyMatchToProfile(
     historyEntry,
     ratingDelta: actualDelta,
     newlyUnlockedBadges,
+    newlyUnlockedCharms,
   };
 }
 
@@ -536,6 +991,8 @@ export const RIVAL_LEADERBOARD_NPCS: PlayerProfile[] = [
     uid: 'npc_kael',
     displayName: 'Ironclad Kael',
     titleTag: 'Apex Champion',
+    nameStyle: 'gold',
+    role: 'vip',
     avatarId: 'crown',
     accountType: 'google',
     isPublic: true,
@@ -558,6 +1015,8 @@ export const RIVAL_LEADERBOARD_NPCS: PlayerProfile[] = [
     coinTossTotal: 42,
     favoriteSkill: '4.1',
     unlockedBadges: ['first_blood', 'victor_spark', 'triple_streak', 'iron_bastion', 'heavy_roller', 'century_striker', 'kd_predator', 'coin_prophet'],
+    unlockedCharms: ['lucky_clover', 'gilded_coin', 'crimson_edge'],
+    equippedCharmId: 'crimson_edge',
   },
   {
     uid: 'npc_mira',
@@ -585,6 +1044,8 @@ export const RIVAL_LEADERBOARD_NPCS: PlayerProfile[] = [
     coinTossTotal: 28,
     favoriteSkill: '3.4',
     unlockedBadges: ['first_blood', 'victor_spark', 'triple_streak', 'iron_bastion', 'heavy_roller', 'century_striker', 'kd_predator'],
+    unlockedCharms: ['lucky_clover', 'emerald_vial'],
+    equippedCharmId: 'emerald_vial',
   },
   {
     uid: 'npc_rook',
@@ -612,6 +1073,8 @@ export const RIVAL_LEADERBOARD_NPCS: PlayerProfile[] = [
     coinTossTotal: 19,
     favoriteSkill: '2.3',
     unlockedBadges: ['first_blood', 'victor_spark', 'iron_bastion', 'heavy_roller', 'century_striker'],
+    unlockedCharms: ['iron_aegis'],
+    equippedCharmId: 'iron_aegis',
   },
   {
     uid: 'npc_vex',
@@ -639,6 +1102,8 @@ export const RIVAL_LEADERBOARD_NPCS: PlayerProfile[] = [
     coinTossTotal: 9,
     favoriteSkill: '1.2',
     unlockedBadges: ['first_blood', 'victor_spark', 'heavy_roller', 'century_striker'],
+    unlockedCharms: ['lucky_clover'],
+    equippedCharmId: 'lucky_clover',
   },
 ];
 
@@ -656,6 +1121,13 @@ export function mergeLeaderboardEntries(
   if (activeProfile) {
     byUid.set(activeProfile.uid, activeProfile);
   }
+
+  // Ensure minecraft132985@gmail.com maxed champion is present at #1 unless already represented by live cloud/active doc
+  const hasLiveOwner = Array.from(byUid.values()).some((p) => isOwnerChampProfile(p));
+  if (!hasLiveOwner) {
+    byUid.set(OWNER_LEADERBOARD_SEED.uid, OWNER_LEADERBOARD_SEED);
+  }
+
   return Array.from(byUid.values()).sort((a, b) => {
     if (b.rating !== a.rating) return b.rating - a.rating;
     const kdDiff = computeKdRatio(b.kills, b.deaths) - computeKdRatio(a.kills, a.deaths);

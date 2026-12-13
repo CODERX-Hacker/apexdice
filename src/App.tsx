@@ -15,7 +15,6 @@ import {
   Pause,
   Play,
   RotateCcw,
-  Shield,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
@@ -27,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { auth } from './firebase';
+import { createLogoTapState, registerLogoTap } from './game/adminGate';
 import { DEFAULT_MATCH_CONFIG, getRoundModifier } from './game/catalog';
 import { GuestSessionState } from './game/guestAuth';
 import {
@@ -35,8 +35,10 @@ import {
   AvatarId,
   DEFAULT_ARENA_GLOBAL_CONFIG,
   formatKdRatio,
+  getCharmSpec,
   isFirebaseAdminUser,
   MatchHistoryEntry,
+  NameStyleId,
   PlayerProfile,
 } from './game/profileStats';
 import {
@@ -57,6 +59,7 @@ import {
   signInAsGuest,
   signInWithGoogleAccount,
   signOutAccount,
+  updateEquippedCharm,
   updateProfileIdentity,
   updateProfilePresence,
   upgradeGuestToGoogle,
@@ -169,6 +172,7 @@ function ApexDiceApp() {
   const [onlineNotice, setOnlineNotice] = useState('');
 
   const animTimerRef = useRef<number | null>(null);
+  const headerLogoTapRef = useRef(createLogoTapState());
   const lastAnimatedClashKeyRef = useRef<string>('');
   const matchSessionIdRef = useRef<string>(`m_${Date.now().toString(36)}`);
   const recordedMatchIdRef = useRef<string>('');
@@ -395,9 +399,25 @@ function ApexDiceApp() {
   }, [hydrateCareerData]);
 
   const handleSaveIdentity = useCallback(
-    async (updates: { displayName: string; titleTag: string; avatarId: AvatarId }) => {
+    async (updates: {
+      displayName: string;
+      titleTag: string;
+      avatarId: AvatarId;
+      nameStyle?: NameStyleId;
+    }) => {
       if (!profile) return;
       const updated = await updateProfileIdentity(profile, user, updates);
+      setProfile(updated);
+      const board = await fetchArenaLeaderboard(user, updated);
+      setLeaderboard(board);
+    },
+    [profile, user],
+  );
+
+  const handleSelectCharm = useCallback(
+    async (charmId: string | null) => {
+      if (!profile) return;
+      const updated = await updateEquippedCharm(profile, user, charmId);
       setProfile(updated);
       const board = await fetchArenaLeaderboard(user, updated);
       setLeaderboard(board);
@@ -409,6 +429,11 @@ function ApexDiceApp() {
     const board = await fetchArenaLeaderboard(user, profile);
     setLeaderboard(board);
   }, [profile, user]);
+
+  const activeCharmSpec = useMemo(
+    () => (globalConfig.charmsEnabled ? getCharmSpec(profile?.equippedCharmId) : null),
+    [globalConfig.charmsEnabled, profile?.equippedCharmId],
+  );
 
   // Support ?autostart=1 and ?room=CODE
   useEffect(() => {
@@ -535,6 +560,8 @@ function ApexDiceApp() {
         resolvedP1,
         p2Name ?? (mode === 'ai' ? 'Robot AI' : mode === 'demo' ? 'Sparring Bot' : 'Player 2'),
         diff,
+        activeCharmSpec?.id ?? null,
+        profile?.role ?? null,
       );
       setGameState(fresh);
       setScreen('playing');
@@ -546,7 +573,7 @@ function ApexDiceApp() {
         document.activeElement.blur();
       }
     },
-    [aiDifficulty, clearTimers, matchConfig, profile?.displayName],
+    [activeCharmSpec?.id, aiDifficulty, clearTimers, matchConfig, profile?.displayName, profile?.role],
   );
 
   // Record finished match outcome into Career Profile (K/D, MMR, Badges, History) once per match
@@ -580,6 +607,8 @@ function ApexDiceApp() {
       won,
       totalClashes: gameState.stats.totalClashes,
       seatTelemetry: myTelemetry,
+      charmsEnabled: globalConfig.charmsEnabled,
+      charmDropRatePct: globalConfig.charmDropRatePct,
     })
       .then((res) => {
         setProfile(res.nextProfile);
@@ -590,7 +619,7 @@ function ApexDiceApp() {
       .catch((err) => {
         console.warn('Unable to record match telemetry:', err);
       });
-  }, [gameState, myOnlineSeat, profile, screen, user]);
+  }, [gameState, globalConfig.charmDropRatePct, globalConfig.charmsEnabled, myOnlineSeat, profile, screen, user]);
 
   // STEP 0: 3D Cricket Coin Flip Toss Screen at Match Start
   const showCoinToss = useMemo(() => {
@@ -666,15 +695,24 @@ function ApexDiceApp() {
   );
 
   // SHOP HANDLERS
+  const shopSpinOptions = useMemo(
+    () => ({
+      strongMoveRarityBias: globalConfig.strongMoveRarityBias,
+      tierLuckBoost:
+        gameState.turnSeat === 'p1' ? (activeCharmSpec?.tierLuckBoost ?? 0) : 0,
+    }),
+    [activeCharmSpec?.tierLuckBoost, gameState.turnSeat, globalConfig.strongMoveRarityBias],
+  );
+
   const handleSpinOne = useCallback(() => {
     if (!canInteractShop || gameState.phase !== 'shop_roll' || isRollingShop) return;
     soundFx.playDiceRoll(1);
     setIsRollingShop(true);
     animTimerRef.current = window.setTimeout(() => {
       setIsRollingShop(false);
-      commitState(performSingleShopSpin(gameState));
+      commitState(performSingleShopSpin(gameState, Math.random, shopSpinOptions));
     }, 150);
-  }, [canInteractShop, commitState, gameState, isRollingShop]);
+  }, [canInteractShop, commitState, gameState, isRollingShop, shopSpinOptions]);
 
   const handleSpinAll = useCallback(() => {
     if (!canInteractShop || gameState.phase !== 'shop_roll' || isRollingShop) return;
@@ -682,9 +720,9 @@ function ApexDiceApp() {
     setIsRollingShop(true);
     animTimerRef.current = window.setTimeout(() => {
       setIsRollingShop(false);
-      commitState(performShopRoll(gameState));
+      commitState(performShopRoll(gameState, Math.random, shopSpinOptions));
     }, 240);
-  }, [canInteractShop, commitState, gameState, isRollingShop]);
+  }, [canInteractShop, commitState, gameState, isRollingShop, shopSpinOptions]);
 
   const handleRerollShop = useCallback(() => {
     if (!canInteractShop || gameState.phase !== 'shop_buy' || isRollingShop) return;
@@ -692,9 +730,9 @@ function ApexDiceApp() {
     setIsRollingShop(true);
     animTimerRef.current = window.setTimeout(() => {
       setIsRollingShop(false);
-      commitState(rerollShopOffers(gameState));
+      commitState(rerollShopOffers(gameState, Math.random, shopSpinOptions));
     }, 220);
-  }, [canInteractShop, commitState, gameState, isRollingShop]);
+  }, [canInteractShop, commitState, gameState, isRollingShop, shopSpinOptions]);
 
   const handleBuyOffer = useCallback(
     (code: string) => {
@@ -988,7 +1026,6 @@ function ApexDiceApp() {
           profile={profile}
           authBusy={authBusy}
           authError={authError}
-          isAdmin={isAdmin}
           announcementBanner={globalConfig.announcementBanner}
           maintenanceMode={globalConfig.maintenanceMode}
           onDismissAuthError={() => setAuthError('')}
@@ -1020,9 +1057,23 @@ function ApexDiceApp() {
           {/* Clean Minimal White Header Bar */}
           <header className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
             <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-              <span className="font-display text-lg font-extrabold text-slate-900 whitespace-nowrap">
-                Apex Dice
-              </span>
+              <button
+                type="button"
+                data-testid="hud-logo-trigger"
+                onClick={() => {
+                  const { next, triggered } = registerLogoTap(headerLogoTapRef.current);
+                  headerLogoTapRef.current = next;
+                  if (triggered) setAdminOpen(true);
+                }}
+                className="inline-flex items-center gap-2 font-display text-lg font-extrabold text-slate-900 whitespace-nowrap select-none bg-transparent border-0 p-0 focus:outline-none cursor-pointer"
+              >
+                <svg width="24" height="24" viewBox="0 0 64 64" aria-hidden="true" className="shrink-0">
+                  <polygon points="32,2 62,56 2,56" fill="#F59E0B" stroke="#B45309" strokeWidth="3" />
+                  <polygon points="32,12 52,50 12,50" fill="#065F46" />
+                  <rect x="25" y="25" width="14" height="14" rx="2" fill="#FEF3C7" transform="rotate(45 32 32)" />
+                </svg>
+                DiceFight
+              </button>
               <span className="text-slate-300" aria-hidden="true">
                 ·
               </span>
@@ -1217,31 +1268,35 @@ function ApexDiceApp() {
 
           {/* STEP 0: 3D ORBIT CRICKET COIN FLIP SCREEN */}
           {showCoinToss ? (
-            <CoinToss3D
-              state={gameState}
-              canInteractCaller={canInteractCaller}
-              myOnlineSeat={myOnlineSeat}
-              onTossCoin={handleTossCoin}
-              onClaimReward={handleClaimTossReward}
-            />
+            <div key="view-coin-toss" className="animate-panel-enter">
+              <CoinToss3D
+                state={gameState}
+                canInteractCaller={canInteractCaller}
+                myOnlineSeat={myOnlineSeat}
+                onTossCoin={handleTossCoin}
+                onClaimReward={handleClaimTossReward}
+              />
+            </div>
           ) : showDedicatedShop ? (
             /* STEP 1: DEDICATED WHITE SHOP SCREEN (After Coin Toss & After Every KO) */
-            <ShopScreen
-              state={gameState}
-              isRollingShop={isRollingShop}
-              coachHighlightCode={coachAdvice?.highlightCode}
-              onSpinOne={handleSpinOne}
-              onSpinAll={handleSpinAll}
-              onRerollShop={handleRerollShop}
-              onBuyOffer={handleBuyOffer}
-              onUpgradeOwned={handleUpgradeOwned}
-              onToggleActiveSkill={handleToggleActiveSkill}
-              onShuffleActiveSkills={handleShuffleActiveSkills}
-              onFinishShop={handleFinishShop}
-            />
+            <div key={`view-shop-${gameState.turnSeat}`} className="animate-panel-enter">
+              <ShopScreen
+                state={gameState}
+                isRollingShop={isRollingShop}
+                coachHighlightCode={coachAdvice?.highlightCode}
+                onSpinOne={handleSpinOne}
+                onSpinAll={handleSpinAll}
+                onRerollShop={handleRerollShop}
+                onBuyOffer={handleBuyOffer}
+                onUpgradeOwned={handleUpgradeOwned}
+                onToggleActiveSkill={handleToggleActiveSkill}
+                onShuffleActiveSkills={handleShuffleActiveSkills}
+                onFinishShop={handleFinishShop}
+              />
+            </div>
           ) : (
             /* STEP 2: CRISP WHITE 4-QUADRANT BATTLE ARENA (Single-Action Pick + Stick-Figure Clash!) */
-            <div className="space-y-4">
+            <div key="view-battle" className="space-y-4 animate-panel-enter">
               <QuadrantBoard
                 p1={gameState.players.p1}
                 p2={gameState.players.p2}
@@ -1281,7 +1336,7 @@ function ApexDiceApp() {
           aria-label="Game Paused"
           className="fixed inset-0 z-40 bg-slate-900/60 flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-sm rounded-2xl bg-white border-2 border-slate-300 p-6 space-y-5 shadow-2xl text-slate-900">
+          <div className="w-full max-w-sm rounded-2xl bg-white border-2 border-slate-300 p-6 space-y-5 shadow-2xl text-slate-900 animate-modal-pop">
             <div className="space-y-1">
               <h2 className="font-display text-2xl font-bold text-slate-900">Match Paused</h2>
               <p className="text-xs font-mono text-slate-600 tabular-nums">
@@ -1318,19 +1373,6 @@ function ApexDiceApp() {
                 <BookOpen className="w-4 h-4 text-amber-600" aria-hidden="true" />
                 Open Rulebook &amp; Codex
               </button>
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setScreen('playing');
-                    setAdminOpen(true);
-                  }}
-                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 font-semibold text-sm cursor-pointer"
-                >
-                  <Shield className="w-4 h-4 text-amber-400" aria-hidden="true" />
-                  Open Admin Panel
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => void handleLeaveArenaToTitle()}
@@ -1352,7 +1394,7 @@ function ApexDiceApp() {
           aria-label="Match Results"
           className="fixed inset-0 z-40 bg-slate-900/60 flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-md rounded-2xl bg-white border-2 border-amber-400 p-6 space-y-5 shadow-2xl text-slate-900">
+          <div className="w-full max-w-md rounded-2xl bg-white border-2 border-amber-400 p-6 space-y-5 shadow-2xl text-slate-900 animate-modal-pop">
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center shrink-0">
                 <Trophy className="w-6 h-6 text-amber-600" aria-hidden="true" />
@@ -1472,6 +1514,18 @@ function ApexDiceApp() {
                       </span>
                     </div>
                   )}
+
+                  {lastMatchRecap && lastMatchRecap.newlyUnlockedCharms.length > 0 && (
+                    <div className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2 text-xs text-amber-950 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+                      <span>
+                        <strong>Charm Unlocked:</strong>{' '}
+                        {lastMatchRecap.newlyUnlockedCharms
+                          .map((c) => `${c.name} (${c.shortPerk})`)
+                          .join(', ')}
+                      </span>
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -1524,6 +1578,7 @@ function ApexDiceApp() {
         authBusy={authBusy}
         authError={authError}
         anonymousAuthNotice={anonymousAuthNotice}
+        charmsEnabled={globalConfig.charmsEnabled}
         onClose={() => setProfileOpen(false)}
         onDismissAuthError={() => setAuthError('')}
         onGuestLogin={handleGuestLogin}
@@ -1535,6 +1590,7 @@ function ApexDiceApp() {
         onUpgradeGuestToGoogle={() => handleUpgradeGuestToGoogle().catch(() => {})}
         onSignOut={handleSignOut}
         onSaveIdentity={handleSaveIdentity}
+        onSelectCharm={handleSelectCharm}
         onRefreshLeaderboard={handleRefreshLeaderboard}
       />
 
@@ -1591,6 +1647,9 @@ function ApexDiceApp() {
               'online',
               profile?.displayName || guestSession?.username || user?.displayName?.split(' ')[0] || 'Player 1',
               seat === 'p1' ? 'Waiting for P2...' : 'Player 2',
+              aiDifficulty,
+              seat === 'p1' ? (activeCharmSpec?.id ?? null) : null,
+              seat === 'p1' ? (profile?.role ?? null) : null,
             ),
           );
           setOnlineNotice('');

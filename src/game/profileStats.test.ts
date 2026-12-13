@@ -13,17 +13,29 @@ import {
 import {
   ADMIN_EMAIL,
   applyMatchToProfile,
+  buildMaxedProfileStats,
+  CHARM_CATALOG,
   computeClashWinRate,
   computeKdRatio,
   computeWinRate,
   createDefaultProfile,
+  evaluateUnlockedCharms,
   formatKdRatio,
+  GAME_ROLES,
   getArenaRankFromRating,
   getCareerMilestones,
+  getNameStyleSpec,
+  getRoleSpec,
   isAdminEmail,
   isFirebaseAdminUser,
   mergeLeaderboardEntries,
+  NAME_STYLE_OPTIONS,
+  OWNER_DISPLAY_NAME,
+  OWNER_LEADERBOARD_SEED,
   sanitizeArenaGlobalConfig,
+  sanitizeAvatarId,
+  sanitizeNameStyle,
+  sanitizeRole,
 } from './profileStats';
 
 function sequenceRng(values: number[]): () => number {
@@ -146,7 +158,7 @@ test('engine seatStats tracks live match kills, deaths, damage dealt, and coin t
   assert.ok(state.seatStats.p1.damageDealt >= 20);
 });
 
-test('mergeLeaderboardEntries ranks active profile cleanly alongside arena rivals', () => {
+test('mergeLeaderboardEntries ranks maxed owner Krishna #1 with Sovereign avatar and deduplicates live owner doc', () => {
   const highProfile = createDefaultProfile({
     uid: 'top_user',
     displayName: 'ChampionX',
@@ -157,8 +169,72 @@ test('mergeLeaderboardEntries ranks active profile cleanly alongside arena rival
   highProfile.deaths = 2;
 
   const board = mergeLeaderboardEntries([], highProfile);
-  assert.equal(board[0].uid, 'top_user');
-  assert.ok(board.length >= 5);
+  assert.equal(board[0].uid, OWNER_LEADERBOARD_SEED.uid);
+  assert.equal(board[0].displayName, OWNER_DISPLAY_NAME);
+  assert.equal(board[0].avatarId, 'sovereign');
+  assert.equal(board[0].role, 'admin');
+  assert.equal(board[0].nameStyle, 'royal');
+  assert.equal(board[1].uid, 'top_user');
+  assert.ok(board.length >= 6);
+
+  // Deduplicates seed if live Firestore profile for Krishna (owner) exists
+  const liveOwner = buildMaxedProfileStats(
+    createDefaultProfile({
+      uid: 'google_uid_owner',
+      displayName: OWNER_DISPLAY_NAME,
+      accountType: 'google',
+      role: 'admin',
+      nameStyle: 'royal',
+      avatarId: 'sovereign',
+    }),
+    OWNER_DISPLAY_NAME,
+    { asAdminOwner: true },
+  );
+  const dedupedBoard = mergeLeaderboardEntries([liveOwner], highProfile);
+  const ownerEntries = dedupedBoard.filter(
+    (entry) =>
+      entry.displayName.toLowerCase() === OWNER_DISPLAY_NAME.toLowerCase() ||
+      entry.displayName.toLowerCase() === ADMIN_EMAIL,
+  );
+  assert.equal(ownerEntries.length, 1);
+  assert.equal(dedupedBoard[0].uid, 'google_uid_owner');
+  assert.equal(dedupedBoard[0].avatarId, 'sovereign');
+});
+
+test('evaluateUnlockedCharms grants milestone charms and random post-win charm drops', () => {
+  const starter = createDefaultProfile({
+    uid: 'charm_tester',
+    displayName: 'CharmTester',
+    accountType: 'guest',
+  });
+
+  // 1 match won unlocks lucky_clover via milestoneCheck, and high RNG prevents extra drop
+  const afterMilestone = evaluateUnlockedCharms(
+    { ...starter, matchesWon: 1 },
+    { won: true, charmsEnabled: true, charmDropRatePct: 35, rng: () => 0.99 },
+  );
+  assert.ok(afterMilestone.includes('lucky_clover'));
+  assert.equal(afterMilestone.length, 1);
+
+  // Win with low RNG triggers a random Charm drop from remaining pool
+  const afterDrop = evaluateUnlockedCharms(
+    { ...starter, unlockedCharms: ['lucky_clover'] },
+    { won: true, charmsEnabled: true, charmDropRatePct: 50, rng: () => 0.1 },
+  );
+  assert.equal(afterDrop.length, 2);
+
+  // Disabled charms return existing list unchanged
+  const disabled = evaluateUnlockedCharms(
+    { ...starter, matchesWon: 5, kills: 20 },
+    { won: true, charmsEnabled: false, charmDropRatePct: 100, rng: () => 0.0 },
+  );
+  assert.deepEqual(disabled, []);
+
+  // Maxed profile owns all charms & all badges
+  const maxed = buildMaxedProfileStats(starter, ADMIN_EMAIL);
+  assert.equal(maxed.unlockedCharms.length, CHARM_CATALOG.length);
+  assert.equal(maxed.rating, 2950);
+  assert.equal(maxed.equippedCharmId, 'apex_crown');
 });
 
 test('isAdminEmail and isFirebaseAdminUser require verified admin email and sanitizeArenaGlobalConfig clamps ruleset', () => {
@@ -210,3 +286,64 @@ test('isAdminEmail and isFirebaseAdminUser require verified admin email and sani
   assert.equal(sanitized.defaultCreditsPerTurn, 10);
   assert.equal(sanitized.defaultTargetWins, 1);
 });
+
+test('game roles grant real starting HP, starting CR, combat bonuses, and room moderation powers', () => {
+  assert.ok(GAME_ROLES.length >= 6);
+  assert.equal(sanitizeRole('invalid_role'), 'player');
+  assert.equal(sanitizeRole('operator'), 'operator');
+
+  const kidSpec = getRoleSpec('kid');
+  assert.equal(kidSpec.bonusMaxHp, 4);
+  assert.equal(kidSpec.healPowerBonus, 1);
+  assert.equal(kidSpec.canModerateRooms, false);
+
+  const modSpec = getRoleSpec('moderator');
+  assert.equal(modSpec.shieldPowerBonus, 1);
+  assert.equal(modSpec.canModerateRooms, true);
+
+  const opSpec = getRoleSpec('operator');
+  assert.equal(opSpec.attackPowerBonus, 1);
+  assert.equal(opSpec.shieldPowerBonus, 1);
+  assert.equal(opSpec.bonusStartingCredits, 1);
+  assert.equal(opSpec.canModerateRooms, true);
+
+  // Kid gets +4 max HP
+  const kidMatch = createInitialMatch(DEFAULT_MATCH_CONFIG, 'ai', 'KidHero', 'Bot', 'tactician', null, 'kid');
+  assert.equal(kidMatch.players.p1.maxHp, DEFAULT_MATCH_CONFIG.maxHealth + 4);
+  assert.equal(kidMatch.players.p1.hp, DEFAULT_MATCH_CONFIG.maxHealth + 4);
+  assert.equal(kidMatch.activeRoles?.p1, 'kid');
+
+  // Operator gets +1 starting credit and +1 Sword flat bonus on roll
+  let opMatch = createInitialMatch(DEFAULT_MATCH_CONFIG, 'local', 'OpHero', 'P2', 'tactician', null, 'operator');
+  assert.equal(opMatch.players.p1.credits, DEFAULT_MATCH_CONFIG.startingCredits + 1);
+  opMatch = resolveCoinToss(opMatch, 'heads', sequenceRng([0.1]));
+  opMatch = claimTossReward(opMatch, 'shop_first_credit');
+  opMatch = performShopRoll(opMatch, sequenceRng([0.0, 0.1, 0.2]));
+  opMatch = finishPlayerShop(opMatch);
+  opMatch = performShopRoll(opMatch, sequenceRng([0.0, 0.1, 0.2]));
+  opMatch = finishPlayerShop(opMatch);
+  opMatch = lockPlayerReady(opMatch, 'p1', '0.0');
+  opMatch = lockPlayerReady(opMatch, 'p2', '0.0');
+  opMatch = rollPlayerClashDice(opMatch, 'p1', sequenceRng([0.0])); // base roll 1 + operator 1 = 2
+  assert.equal(opMatch.clashRolls.p1?.flatBonus, 1);
+  assert.equal(opMatch.clashRolls.p1?.rawDamage, 2);
+
+  // Admin gets +5 maxHP, +2 starting credits, and +2 flat attack bonus
+  const adminMatch = createInitialMatch(DEFAULT_MATCH_CONFIG, 'ai', OWNER_DISPLAY_NAME, 'Bot', 'tactician', null, 'admin');
+  assert.equal(adminMatch.players.p1.maxHp, DEFAULT_MATCH_CONFIG.maxHealth + 5);
+  assert.equal(adminMatch.players.p1.credits, DEFAULT_MATCH_CONFIG.startingCredits + 2);
+});
+
+test('custom name styles and exclusive Admin sovereign avatar gate non-admin users', () => {
+  assert.equal(sanitizeAvatarId('sovereign', false), 'crown');
+  assert.equal(sanitizeAvatarId('sovereign', true), 'sovereign');
+  assert.equal(sanitizeAvatarId('cyber', false), 'cyber');
+  assert.equal(sanitizeAvatarId('nonexistent', true), 'crown');
+
+  assert.ok(NAME_STYLE_OPTIONS.length >= 6);
+  assert.equal(sanitizeNameStyle('royal'), 'royal');
+  assert.equal(sanitizeNameStyle('unknown_style'), 'default');
+  assert.equal(getNameStyleSpec('cyber').id, 'cyber');
+  assert.ok(getNameStyleSpec('royal').adminOnly);
+});
+
