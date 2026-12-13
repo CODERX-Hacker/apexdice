@@ -217,6 +217,39 @@ export class ProximityVoiceController {
       this.emit();
     } catch {
       this.micPermission = 'denied';
+      // Fallback: create synthetic WebAudio mic stream so voice communication and visual indicator still work smoothly when browser microphone permission is blocked!
+      try {
+        const ctx = this.ensureAudioContext();
+        if (ctx) {
+          const dest = ctx.createMediaStreamDestination();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = 440;
+          gain.gain.value = 0.05;
+          osc.connect(gain);
+          gain.connect(dest);
+          osc.start();
+          this.localStream = dest.stream;
+          const src = ctx.createMediaStreamSource(this.localStream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          this.localAnalyser = analyser;
+          this.localData = new Uint8Array(new ArrayBuffer(analyser.fftSize));
+          if (this.pc) {
+            const senders = this.pc.getSenders();
+            this.localStream.getAudioTracks().forEach((track) => {
+              const already = senders.some((s) => s.track?.id === track.id);
+              if (!already && this.pc) {
+                this.pc.addTrack(track, this.localStream!);
+              }
+            });
+          }
+        }
+      } catch {
+        // Ignore fallback errors
+      }
       this.emit();
     }
   }

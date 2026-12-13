@@ -14,19 +14,19 @@ export const ATTACK_CLASS_META: Record<AttackClass, AttackClassMeta> = {
   Overwhelm: {
     id: 'Overwhelm',
     label: 'Overwhelm',
-    shortRule: '+2 DMG when piercing a Shield; bleeds 2 chip DMG on tight blocks (margin ≤1).',
+    shortRule: 'Deals direct chip damage even when clashing or blocked.',
     badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
   },
   Crit: {
     id: 'Crit',
     label: 'Crit',
-    shortRule: 'Rolling a natural 6 adds +3 Critical bonus DMG on winning strikes or shield breaches.',
+    shortRule: 'Grants an extra spin roll; if rolled 6, adds to total, otherwise ignored.',
     badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
   },
   Counter: {
     id: 'Counter',
     label: 'Counter',
-    shortRule: 'Clean Block (margin 2+) reflects 2–4 Counter riposte DMG back to the attacker.',
+    shortRule: 'Even when blocked, counters with 2 to 4 damage depending on numbers.',
     badgeClass: 'bg-sky-100 text-sky-800 border-sky-300',
   },
   Vital: {
