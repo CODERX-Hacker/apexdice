@@ -47,6 +47,21 @@ export function isAdminEmail(email?: string | null, emailVerified?: boolean): bo
   return email.trim().toLowerCase() === ADMIN_EMAIL;
 }
 
+export function isFirebaseAdminUser(user?: {
+  email?: string | null;
+  emailVerified?: boolean;
+  isAnonymous?: boolean;
+  providerData?: Array<{ providerId?: string | null; email?: string | null }>;
+} | null): boolean {
+  if (!user || user.isAnonymous) return false;
+  if (isAdminEmail(user.email, user.emailVerified)) return true;
+  const googleProvider = user.providerData?.find((p) => p.providerId === 'google.com');
+  if (googleProvider?.email && googleProvider.email.trim().toLowerCase() === ADMIN_EMAIL) {
+    return Boolean(user.emailVerified ?? true);
+  }
+  return false;
+}
+
 export interface PlayerProfile {
   uid: string;
   displayName: string;

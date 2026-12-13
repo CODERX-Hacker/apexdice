@@ -34,7 +34,7 @@ import {
   AvatarId,
   DEFAULT_ARENA_GLOBAL_CONFIG,
   formatKdRatio,
-  isAdminEmail,
+  isFirebaseAdminUser,
   MatchHistoryEntry,
   PlayerProfile,
 } from './game/profileStats';
@@ -161,7 +161,7 @@ function ApexDiceApp() {
   const matchSessionIdRef = useRef<string>(`m_${Date.now().toString(36)}`);
   const recordedMatchIdRef = useRef<string>('');
 
-  const isAdmin = isAdminEmail(user?.email, user?.emailVerified);
+  const isAdmin = isFirebaseAdminUser(user);
 
   useEffect(() => {
     document.body.dataset.state = screen;
@@ -210,6 +210,15 @@ function ApexDiceApp() {
 
       if (nextUser) {
         setAnonymousAuthNotice(false);
+        // If Firebase restored or linked a Google user without top-level email hydrated yet, reload cleanly.
+        if (!nextUser.isAnonymous && (!nextUser.email || !nextUser.emailVerified)) {
+          void nextUser
+            .reload()
+            .then(() => {
+              setUser(auth.currentUser);
+            })
+            .catch(() => {});
+        }
         void loadOrCreateCloudProfile(nextUser)
           .then((p) => {
             setProfile(p);
@@ -1479,8 +1488,13 @@ function ApexDiceApp() {
       <AdminPanelModal
         open={adminOpen}
         user={user}
+        authBusy={authBusy}
+        authError={authError}
         globalConfig={globalConfig}
         onClose={() => setAdminOpen(false)}
+        onAdminGoogleSignIn={() => handleGoogleLogin().catch(() => {})}
+        onSignOut={handleSignOut}
+        onDismissAuthError={() => setAuthError('')}
         onGlobalConfigUpdated={(cfg) => {
           setGlobalConfig(cfg);
           setMatchConfig((prev) => ({

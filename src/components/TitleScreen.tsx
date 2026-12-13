@@ -336,8 +336,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
           </div>
 
-          {/* Clean Unboxed Utility Links (Custom Match, Codex & Leaderboard) */}
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 border-t border-[#F1ECE1]/10 text-sm">
+          {/* Clean Unboxed Utility Links (Custom Match, Codex, Leaderboard & Admin) */}
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 pt-2 border-t border-[#F1ECE1]/10 text-[13px]">
             <button
               type="button"
               onClick={onOpenCustom}
@@ -369,7 +369,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <Crown className="w-4 h-4 text-amber-400/90" aria-hidden="true" />
               Leaderboard
             </button>
-            {isAdmin && onOpenAdmin && (
+            {onOpenAdmin && (
               <>
                 <span className="text-[#4F6860]" aria-hidden="true">
                   ·
@@ -378,10 +378,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   type="button"
                   data-testid="title-admin-btn"
                   onClick={onOpenAdmin}
-                  className="inline-flex items-center gap-1.5 text-amber-300 hover:text-amber-200 transition-colors cursor-pointer font-bold whitespace-nowrap"
+                  className={`inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    isAdmin
+                      ? 'text-amber-300 hover:text-amber-200 font-bold'
+                      : 'text-[#C9D3CE] hover:text-amber-300 font-medium'
+                  }`}
                 >
                   <Shield className="w-4 h-4 text-amber-400" aria-hidden="true" />
-                  Admin Panel
+                  {isAdmin ? 'Admin Panel' : 'Admin'}
                 </button>
               </>
             )}

@@ -21,6 +21,7 @@ import {
   getArenaRankFromRating,
   getCareerMilestones,
   isAdminEmail,
+  isFirebaseAdminUser,
   mergeLeaderboardEntries,
   sanitizeArenaGlobalConfig,
 } from './profileStats';
@@ -160,11 +161,39 @@ test('mergeLeaderboardEntries ranks active profile cleanly alongside arena rival
   assert.ok(board.length >= 5);
 });
 
-test('isAdminEmail requires verified admin email and sanitizeArenaGlobalConfig clamps ruleset', () => {
+test('isAdminEmail and isFirebaseAdminUser require verified admin email and sanitizeArenaGlobalConfig clamps ruleset', () => {
   assert.equal(isAdminEmail(ADMIN_EMAIL, true), true);
   assert.equal(isAdminEmail('MINECRAFT132985@GMAIL.COM', true), true);
   assert.equal(isAdminEmail(ADMIN_EMAIL, false), false);
   assert.equal(isAdminEmail('other@example.com', true), false);
+
+  assert.equal(
+    isFirebaseAdminUser({
+      email: null,
+      emailVerified: true,
+      isAnonymous: false,
+      providerData: [{ providerId: 'google.com', email: ADMIN_EMAIL }],
+    }),
+    true,
+  );
+  assert.equal(
+    isFirebaseAdminUser({
+      email: ADMIN_EMAIL,
+      emailVerified: true,
+      isAnonymous: true,
+      providerData: [],
+    }),
+    false,
+  );
+  assert.equal(
+    isFirebaseAdminUser({
+      email: 'player@example.com',
+      emailVerified: true,
+      isAnonymous: false,
+      providerData: [{ providerId: 'google.com', email: 'player@example.com' }],
+    }),
+    false,
+  );
 
   const sanitized = sanitizeArenaGlobalConfig({
     announcementBanner: '  Weekend Tournament Live!  ',

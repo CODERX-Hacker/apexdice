@@ -3,8 +3,13 @@ import { User } from 'firebase/auth';
 import {
   Activity,
   Ban,
+  Check,
   CheckCircle2,
+  Copy,
   Crown,
+  ExternalLink,
+  LogIn,
+  LogOut,
   RefreshCw,
   RotateCcw,
   Save,
@@ -19,11 +24,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ADMIN_EMAIL,
   ArenaGlobalConfig,
   AVATAR_OPTIONS,
   AvatarId,
   formatKdRatio,
-  isAdminEmail,
+  isFirebaseAdminUser,
   PlayerProfile,
   sanitizeArenaGlobalConfig,
   TITLE_TAGS,
@@ -31,6 +37,7 @@ import {
 import {
   deletePlayerProfileAdmin,
   fetchAllFirebaseProfilesAdmin,
+  getFirebaseAuthConsoleUrl,
   saveArenaGlobalConfig,
   updatePlayerProfileAdmin,
 } from '../services/profileService';
@@ -45,8 +52,13 @@ import { AvatarEmblem } from './AvatarEmblem';
 interface AdminPanelModalProps {
   open: boolean;
   user: User | null;
+  authBusy?: boolean;
+  authError?: string;
   globalConfig: ArenaGlobalConfig;
   onClose: () => void;
+  onAdminGoogleSignIn?: () => Promise<void>;
+  onSignOut?: () => Promise<void>;
+  onDismissAuthError?: () => void;
   onGlobalConfigUpdated: (cfg: ArenaGlobalConfig) => void;
   onRefreshMyProfile?: () => void;
 }
@@ -66,8 +78,13 @@ function formatLastSeen(lastSeenMs?: number): string {
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   open,
   user,
+  authBusy = false,
+  authError = '',
   globalConfig,
   onClose,
+  onAdminGoogleSignIn,
+  onSignOut,
+  onDismissAuthError,
   onGlobalConfigUpdated,
   onRefreshMyProfile,
 }) => {
@@ -76,6 +93,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [copiedHost, setCopiedHost] = useState(false);
 
   const [players, setPlayers] = useState<PlayerProfile[]>([]);
   const [rooms, setRooms] = useState<OnlineRoomData[]>([]);
@@ -89,7 +107,15 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   const [draftConfig, setDraftConfig] = useState<ArenaGlobalConfig>(globalConfig);
 
-  const authorized = isAdminEmail(user?.email, user?.emailVerified);
+  const authorized = isFirebaseAdminUser(user);
+  const resolvedAdminEmail =
+    user?.email ||
+    user?.providerData?.find((p) => p.providerId === 'google.com')?.email ||
+    ADMIN_EMAIL;
+  const currentHost =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : '';
 
   useEffect(() => {
     setDraftConfig(globalConfig);
@@ -249,14 +275,14 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user?.email) return;
+    if (!authorized) return;
     setSaving(true);
     setError('');
     setNotice('');
     try {
       const saved = await saveArenaGlobalConfig(
         sanitizeArenaGlobalConfig(draftConfig),
-        user.email,
+        resolvedAdminEmail,
       );
       setDraftConfig(saved);
       onGlobalConfigUpdated(saved);
@@ -315,13 +341,124 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         </div>
 
         {!authorized ? (
-          <div className="p-8 text-center space-y-2">
-            <Shield className="w-10 h-10 text-rose-500 mx-auto" />
-            <h3 className="font-display text-lg font-bold">Administrator Access Required</h3>
-            <p className="text-sm text-slate-600 max-w-md mx-auto">
-              Sign in with the verified Arena Administrator Google account to inspect or control
-              Firebase players, online rooms, and global configuration.
-            </p>
+          <div className="p-6 sm:p-8 space-y-5 overflow-y-auto">
+            <div className="max-w-lg mx-auto text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-slate-900 text-amber-400 flex items-center justify-center mx-auto shadow-sm">
+                <Shield className="w-6 h-6" aria-hidden="true" />
+              </div>
+              <h3 className="font-display text-xl font-bold text-slate-900">
+                Arena Administrator Sign-In
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Sign in with the verified Arena Administrator Google account (
+                <span className="font-mono font-semibold text-slate-900">{ADMIN_EMAIL}</span>) to
+                view and manage all Firebase Google &amp; Guest players, live rooms, and global
+                arena rules.
+              </p>
+            </div>
+
+            <div className="max-w-lg mx-auto rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-slate-500 font-semibold uppercase tracking-wide">
+                  Current Session
+                </span>
+                <span className="font-mono font-bold text-slate-800">
+                  {!user
+                    ? 'Not signed in'
+                    : user.isAnonymous
+                    ? 'Anonymous Guest'
+                    : user.email || 'Signed in'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {onAdminGoogleSignIn && (
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    data-testid="admin-google-signin-btn"
+                    onClick={() => {
+                      onDismissAuthError?.();
+                      void onAdminGoogleSignIn();
+                    }}
+                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-200 disabled:text-slate-500 text-slate-950 font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    {authBusy ? 'Signing in...' : 'Sign in with Admin Google'}
+                  </button>
+                )}
+
+                {user && onSignOut && (
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={() => {
+                      onDismissAuthError?.();
+                      void onSignOut();
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                    Sign Out
+                  </button>
+                )}
+              </div>
+
+              {authError && (
+                <div
+                  role="alert"
+                  data-testid="admin-auth-error"
+                  className="rounded-xl bg-rose-50 border border-rose-300 p-3 text-xs text-rose-900 space-y-2"
+                >
+                  <p className="leading-relaxed font-medium">{authError}</p>
+                  {currentHost && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <code className="px-2 py-1 rounded bg-white border border-rose-200 font-mono text-[11px] text-slate-900">
+                        {currentHost}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(currentHost);
+                          setCopiedHost(true);
+                          window.setTimeout(() => setCopiedHost(false), 1800);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white hover:bg-rose-100 border border-rose-200 text-rose-900 font-semibold cursor-pointer"
+                      >
+                        {copiedHost ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-600" />
+                            Copied Domain
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            Copy Hostname
+                          </>
+                        )}
+                      </button>
+                      <a
+                        href={getFirebaseAuthConsoleUrl()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-bold text-amber-800 hover:text-amber-700 underline underline-offset-2"
+                      >
+                        Add in Firebase Authorized Domains
+                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {currentHost && !authError && currentHost !== 'localhost' && (
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Hosting on <span className="font-mono font-semibold text-slate-700">{currentHost}</span>?
+                  Make sure this hostname is listed under Firebase Console → Authentication →
+                  Settings → Authorized domains so Google Sign-In completes.
+                </p>
+              )}
+            </div>
           </div>
         ) : (
           <>

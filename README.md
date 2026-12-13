@@ -26,11 +26,12 @@ Two-player tabletop dice combat arena featuring a 3D cricket coin toss, triangul
 
 ---
 
-## Required Firebase Console Step (For Google Sign-In & Guest Online Rooms on Custom Hosts)
-When you host the app on GitHub Pages (`*.github.io`) or Netlify (`*.netlify.app`):
+## Required Firebase Console Step (For Google Sign-In, Admin Panel & Guest Online Rooms on GitHub / Netlify)
+When you host the app on **GitHub Pages** (`*.github.io`) or **Netlify** (`*.netlify.app`):
 1. Open [Firebase Authentication Settings](https://console.firebase.google.com/project/western-creek-487010-c4/authentication/settings).
 2. Under **Authorized domains**, click **Add domain** and enter your live domain (for example `your-site-name.netlify.app` or `username.github.io`).
 3. Under **Sign-in method**, ensure **Google** is enabled (and optionally enable **Anonymous** if you want Cloud Guest accounts to create/join online rooms without Google Sign-In).
+4. Once live, click **Admin** in the Title menu (next to **Leaderboard**) and sign in with `minecraft132985@gmail.com` to open the full Firebase Admin Control Panel.
 
 ---
 
