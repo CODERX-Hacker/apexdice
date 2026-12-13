@@ -220,8 +220,7 @@ function ApexDiceApp() {
 
   const isAdmin = isFirebaseAdminUser(user);
   const canUseOfflineAdmin =
-    gameState.mode !== 'online' &&
-    (isAdmin || profile?.role === 'admin' || adminGateUnlocked);
+    isAdmin || profile?.role === 'admin' || adminGateUnlocked;
 
   useEffect(() => {
     document.body.dataset.state = screen;
@@ -1405,18 +1404,16 @@ function ApexDiceApp() {
             </div>
 
             <div className="flex items-center gap-1.5">
-              {canUseOfflineAdmin && (
-                <button
-                  type="button"
-                  data-testid="hud-offline-admin-btn"
-                  onClick={() => setOfflineSandboxOpen(true)}
-                  aria-label="Open Offline Admin Sandbox"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-900 text-xs font-semibold text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <ShieldAlert className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-                  Admin
-                </button>
-              )}
+              <button
+                type="button"
+                data-testid="hud-offline-admin-btn"
+                onClick={() => setOfflineSandboxOpen(true)}
+                aria-label="Open Offline Admin Sandbox"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-900 text-xs font-semibold text-amber-300 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                Admin
+              </button>
               <button
                 type="button"
                 data-testid="hud-profile-btn"
@@ -1998,7 +1995,7 @@ function ApexDiceApp() {
       />
 
       <OfflineAdminSandboxModal
-        open={offlineSandboxOpen && canUseOfflineAdmin}
+        open={offlineSandboxOpen}
         gameState={gameState}
         cheats={offlineAdminCheats}
         onClose={() => setOfflineSandboxOpen(false)}

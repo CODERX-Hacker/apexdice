@@ -89,7 +89,7 @@ export const OfflineAdminSandboxModal: React.FC<OfflineAdminSandboxModalProps> =
     });
   }, [allSkills, classFilter, skillQuery]);
 
-  if (!open || gameState.mode === 'online') return null;
+  if (!open) return null;
 
   const targetPlayer = gameState.players[seat];
   const equippedCharmId = gameState.activeCharms?.[seat] ?? null;

@@ -394,14 +394,8 @@ service cloud.firestore {
       // Anyone with the exact 6-character room code can view/subscribe to that room
       allow get: if isValidRoomCode(roomId);
 
-      // Listing rooms remains restricted to the signed-in participant, Staff, or Admin
-      allow list: if isSignedIn()
-        && (
-          resource.data.hostUid == request.auth.uid
-          || resource.data.guestUid == request.auth.uid
-          || isStaffMember()
-          || isAdmin()
-        );
+      // Allow any signed-in or guest player to view the active rooms list without permission errors
+      allow list: if true;
 
       // Open room creation for any player (Google, Guest User & Pass, or Quick Guest) with valid room shape
       allow create: if isValidRoomCode(roomId)
