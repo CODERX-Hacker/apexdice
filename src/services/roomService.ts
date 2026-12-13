@@ -105,17 +105,35 @@ export function isValidRoomCode(code: string): boolean {
 export function formatRoomServiceError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   let inner = raw;
+  let detail = '';
   try {
-    const parsed = JSON.parse(raw) as { error?: string };
+    const parsed = JSON.parse(raw) as {
+      error?: string;
+      operationType?: string;
+      path?: string | null;
+      authInfo?: {
+        userId?: string | null;
+        isAnonymous?: boolean | null;
+        emailVerified?: boolean | null;
+        providerInfo?: Array<{ providerId?: string | null }>;
+      };
+    };
     if (parsed && typeof parsed.error === 'string') {
       inner = parsed.error;
+      const op = parsed.operationType ?? 'write';
+      const path = parsed.path ?? 'rooms';
+      const provider = parsed.authInfo?.isAnonymous
+        ? 'anonymous'
+        : parsed.authInfo?.providerInfo?.[0]?.providerId ?? 'none';
+      const verified = parsed.authInfo?.emailVerified ? 'verified' : 'unverified';
+      detail = ` (${op} ${path} · uid=${parsed.authInfo?.userId ?? 'none'} · ${provider}/${verified} · ${inner})`;
     }
   } catch {
     // Plain error string
   }
   const lower = inner.toLowerCase();
   if (lower.includes('permission') || lower.includes('insufficient')) {
-    return 'Room access was denied by security rules. Please ensure you are signed in (Google or Guest), not suspended, and entering a valid open 6-character room code.';
+    return `Room access was denied by security rules. Please ensure you are signed in (Google or Guest), not suspended, and entering a valid open 6-character room code.${detail}`;
   }
   if (lower.includes('offline') || lower.includes('unavailable')) {
     return 'Unable to reach Firebase right now. Please check your internet connection and try again.';
@@ -497,16 +515,53 @@ export function roomToGameState(room: OnlineRoomData, previous?: GameState | nul
   };
 }
 
+export function buildNewRoomPayload(
+  code: string,
+  hostUid: string,
+  displayName: string,
+  rawConfig: Partial<MatchConfig>,
+): OnlineRoomData {
+  const config = sanitizeMatchConfig(rawConfig);
+  const hostName = displayName.trim().slice(0, 40) || 'Player 1';
+  const initial = createInitialMatch(config, 'online', hostName, '');
+
+  return {
+    code,
+    hostUid,
+    hostName,
+    guestUid: '',
+    guestName: '',
+    status: 'waiting',
+    winnerSeat: 'none',
+    turnSeat: initial.turnSeat,
+    phase: initial.phase,
+    coinToss: toCoinTossPayload(initial.coinToss),
+    roundModifier: initial.roundModifier,
+    roundNumber: initial.roundNumber,
+    turnNumber: initial.turnNumber,
+    config: initial.config,
+    p1State: toPlayerPayload(initial.players.p1),
+    p2State: toPlayerPayload(initial.players.p2),
+    shopCompleted: { p1: false, p2: false },
+    shopSpins: [],
+    shopOffers: [],
+    selectedAttacks: { p1: '0.0', p2: '0.0' },
+    selectedHands: initial.selectedHands,
+    readyForClash: { p1: false, p2: false },
+    clashRollSeat: 'p1',
+    clashRolls: { p1: {}, p2: {} },
+    lastActionSummary: `Room ${code} created. Share the code for Player 2 to join!`,
+    lastClash: {},
+  };
+}
+
 export async function createOnlineRoom(
   rawConfig: Partial<MatchConfig>,
   displayName: string,
 ): Promise<{ code: string; seat: SeatId }> {
   const user = auth.currentUser;
   if (!user) throw new Error('Sign in with Google or Play as Guest first to create an online room.');
-
-  const config = sanitizeMatchConfig(rawConfig);
-  const hostName = displayName.trim().slice(0, 40) || 'Player 1';
-  const initial = createInitialMatch(config, 'online', hostName, '');
+  await user.getIdToken().catch(() => null);
 
   let code = generateRoomCode();
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -515,35 +570,11 @@ export async function createOnlineRoom(
     code = generateRoomCode();
   }
 
+  const payload = buildNewRoomPayload(code, user.uid, displayName, rawConfig);
   const path = `rooms/${code}`;
   try {
     await setDoc(doc(db, 'rooms', code), {
-      code,
-      hostUid: user.uid,
-      hostName,
-      guestUid: '',
-      guestName: '',
-      status: 'waiting',
-      winnerSeat: 'none',
-      turnSeat: initial.turnSeat,
-      phase: initial.phase,
-      coinToss: toCoinTossPayload(initial.coinToss),
-      roundModifier: initial.roundModifier,
-      roundNumber: initial.roundNumber,
-      turnNumber: initial.turnNumber,
-      config: initial.config,
-      p1State: toPlayerPayload(initial.players.p1),
-      p2State: toPlayerPayload(initial.players.p2),
-      shopCompleted: { p1: false, p2: false },
-      shopSpins: [],
-      shopOffers: [],
-      selectedAttacks: { p1: '0.0', p2: '0.0' },
-      selectedHands: initial.selectedHands,
-      readyForClash: { p1: false, p2: false },
-      clashRollSeat: 'p1',
-      clashRolls: { p1: {}, p2: {} },
-      lastActionSummary: `Room ${code} created. Share the code for Player 2 to join!`,
-      lastClash: {},
+      ...payload,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -559,6 +590,7 @@ export async function joinOnlineRoom(
 ): Promise<{ code: string; seat: SeatId }> {
   const user = auth.currentUser;
   if (!user) throw new Error('Sign in with Google or Play as Guest first to join an online room.');
+  await user.getIdToken().catch(() => null);
 
   const code = normalizeRoomCode(rawCode);
   if (!isValidRoomCode(code)) {

@@ -210,7 +210,24 @@ function docToProfile(raw: Record<string, unknown>, fallbackUid: string): Player
   };
 }
 
-export async function loadOrCreateCloudProfile(
+const pendingProfileLoads = new Map<string, Promise<PlayerProfile>>();
+
+export function loadOrCreateCloudProfile(
+  user: User,
+  seedFromGuest?: PlayerProfile | null,
+): Promise<PlayerProfile> {
+  const existingPromise = pendingProfileLoads.get(user.uid);
+  if (existingPromise) {
+    return existingPromise;
+  }
+  const run = runLoadOrCreateCloudProfile(user, seedFromGuest).finally(() => {
+    pendingProfileLoads.delete(user.uid);
+  });
+  pendingProfileLoads.set(user.uid, run);
+  return run;
+}
+
+async function runLoadOrCreateCloudProfile(
   user: User,
   seedFromGuest?: PlayerProfile | null,
 ): Promise<PlayerProfile> {
@@ -271,13 +288,26 @@ export async function loadOrCreateCloudProfile(
         accountType,
       });
 
+  const safeFields = toFirestoreProfileFields(fresh);
+  const { isBanned: _isBanned, banReason: _banReason, adminNote: _adminNote, ...createFields } =
+    safeFields;
+
   try {
     await setDoc(ref, {
-      ...toFirestoreProfileFields(fresh),
+      ...createFields,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    // If another tab or auth callback just created this doc concurrently, read it back cleanly
+    try {
+      const retrySnap = await getDoc(ref);
+      if (retrySnap.exists()) {
+        return docToProfile(retrySnap.data() as Record<string, unknown>, user.uid);
+      }
+    } catch {
+      // Fall through to structured error reporting
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
@@ -363,6 +393,14 @@ export function formatGoogleAuthError(error: unknown, hostnameOverride?: string)
     return 'Network error while contacting Google Sign-In. Check your connection and try again.';
   }
   if (error instanceof Error && error.message.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(error.message) as { error?: string; path?: string };
+      if (parsed && typeof parsed.error === 'string') {
+        return `Cloud profile sync blocked (${parsed.error}). Refresh and try again or sign in with Google.`;
+      }
+    } catch {
+      // Not JSON; return standard message
+    }
     return error.message;
   }
   return 'Unable to complete Google Sign-In right now. You can use "Play as Guest" anytime.';

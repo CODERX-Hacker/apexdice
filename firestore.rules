@@ -11,20 +11,20 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && request.auth.token.get('email_verified', false) == true;
     }
 
     function isProfileActor() {
       return isSignedIn() && (
-        request.auth.token.email_verified == true
-        || request.auth.token.firebase.sign_in_provider == 'anonymous'
+        request.auth.token.get('email_verified', false) == true
+        || request.auth.token.get('firebase', {}).get('sign_in_provider', '') in ['google.com', 'anonymous']
       );
     }
 
     function isAdmin() {
       return isVerifiedUser()
         && (
-          request.auth.token.email == 'minecraft132985@gmail.com'
+          request.auth.token.get('email', '') == 'minecraft132985@gmail.com'
           || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
         );
     }
@@ -146,9 +146,9 @@ service cloud.firestore {
         && isValidId(uid)
         && request.auth.uid == uid
         && isValidProfile(request.resource.data)
-        && request.resource.data.get('isBanned', false) == false
-        && request.resource.data.get('banReason', '') == ''
-        && request.resource.data.get('adminNote', '') == ''
+        && (!('isBanned' in request.resource.data) || request.resource.data.isBanned == false)
+        && (!('banReason' in request.resource.data) || request.resource.data.banReason == '')
+        && (!('adminNote' in request.resource.data) || request.resource.data.adminNote == '')
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
 
