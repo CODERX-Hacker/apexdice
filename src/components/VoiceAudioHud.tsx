@@ -1,121 +1,143 @@
 import React from 'react';
-import { HeadphoneOff, Headphones, Mic, MicOff } from 'lucide-react';
+import { HeadphoneOff, Headphones, Mic, MicOff, PhoneOff } from 'lucide-react';
 import { MicMode } from '../game/proximityAudio';
+import { MicPermissionState } from '../services/proximityVoiceService';
 
 interface VoiceAudioHudProps {
+  voiceEnabled: boolean;
   micMode: MicMode;
   pttPressed: boolean;
   deafened: boolean;
   localSpeaking: boolean;
-  micPermission?: 'idle' | 'granted' | 'denied' | 'unavailable';
-  onCycleMic: () => void;
+  peerConnected: boolean;
+  micPermission: MicPermissionState;
+  onToggleVoiceEnabled: () => void;
+  onCycleMicMode: () => void;
   onToggleDeafen: () => void;
-  onPttChange?: (pressed: boolean) => void;
 }
 
 export const VoiceAudioHud: React.FC<VoiceAudioHudProps> = ({
+  voiceEnabled,
   micMode,
   pttPressed,
   deafened,
   localSpeaking,
-  micPermission = 'idle',
-  onCycleMic,
+  peerConnected,
+  micPermission,
+  onToggleVoiceEnabled,
+  onCycleMicMode,
   onToggleDeafen,
-  onPttChange,
 }) => {
-  const micStateTitle =
-    micMode === 'active'
-      ? 'Mic Active (Open Mic) — Click for Push-to-Talk'
-      : micMode === 'ptt'
-      ? 'Push-to-Talk (Hold V) — Click to Mute'
-      : 'Mic Muted — Click to Activate';
+  if (!voiceEnabled) {
+    return (
+      <button
+        type="button"
+        data-testid="voice-chat-enable-btn"
+        onClick={onToggleVoiceEnabled}
+        aria-label="Enable Voice Chat"
+        title="Join optional room voice chat (microphone starts only when unmuted)"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-emerald-50 border border-slate-300 hover:border-emerald-400 text-xs font-semibold text-slate-800 hover:text-emerald-800 transition-colors cursor-pointer whitespace-nowrap"
+      >
+        <Mic className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+        Voice Chat
+      </button>
+    );
+  }
 
-  const micColors =
-    micMode === 'active'
-      ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-300 text-white'
-      : micMode === 'ptt'
-      ? pttPressed
-        ? 'bg-amber-400 hover:bg-amber-300 border-amber-200 text-slate-950'
-        : 'bg-amber-500/90 hover:bg-amber-400 border-amber-300 text-slate-950'
-      : 'bg-slate-900/90 hover:bg-slate-800 border-rose-500/80 text-rose-400';
+  const isTransmitting = micMode === 'active' || (micMode === 'ptt' && pttPressed);
+  const micDenied = micPermission === 'denied' || micPermission === 'unavailable';
 
-  const headphoneColors = deafened
-    ? 'bg-slate-900/90 hover:bg-slate-800 border-rose-500/80 text-rose-400'
-    : 'bg-slate-900/90 hover:bg-slate-800 border-slate-300/80 text-white';
+  const micLabel = micDenied
+    ? micPermission === 'unavailable'
+      ? 'No Mic'
+      : 'Mic Blocked'
+    : micMode === 'active'
+    ? 'Mic Live'
+    : micMode === 'ptt'
+    ? pttPressed
+      ? 'Talking (V)'
+      : 'PTT (V)'
+    : 'Mic Muted';
+
+  const micClasses = micDenied
+    ? 'bg-rose-50 border-rose-300 text-rose-700 hover:bg-rose-100'
+    : micMode === 'active'
+    ? 'bg-emerald-50 border-emerald-400 text-emerald-800 hover:bg-emerald-100'
+    : micMode === 'ptt'
+    ? pttPressed
+      ? 'bg-amber-100 border-amber-500 text-amber-900'
+      : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+    : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200';
 
   return (
     <div
-      data-testid="voice-audio-hud"
       role="group"
-      aria-label="Proximity Voice Audio Controls"
-      className="fixed top-3 right-3 z-[55] flex items-center gap-1.5 rounded-xl bg-slate-950/85 backdrop-blur-md border border-slate-700/80 p-1.5 shadow-lg"
+      aria-label="Voice Chat Controls"
+      data-testid="voice-audio-hud"
+      className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-50 border border-slate-300 shadow-xs"
     >
-      {/* Outgoing Mic Button: Active (Green) -> Push-to-Talk (Yellow) -> Muted (Red slash) */}
       <button
         type="button"
-        data-testid="hud-mic-btn"
+        data-testid="voice-mic-btn"
         data-mic-mode={micMode}
+        data-transmitting={isTransmitting ? 'true' : 'false'}
+        onClick={onCycleMicMode}
+        aria-label={`Cycle microphone mode (currently ${micLabel})`}
         title={
-          micPermission === 'denied'
-            ? `${micStateTitle} (Microphone access blocked by browser)`
-            : micStateTitle
+          micDenied
+            ? 'Microphone permission blocked or unavailable in browser'
+            : 'Click to cycle Mic: Push-to-Talk (Hold V) -> Open Mic -> Muted'
         }
-        aria-label={micStateTitle}
-        onClick={onCycleMic}
-        onPointerDown={(e) => {
-          if (micMode === 'ptt' && e.button === 2) {
-            onPttChange?.(true);
-          }
-        }}
-        onPointerUp={() => {
-          if (micMode === 'ptt') onPttChange?.(false);
-        }}
-        className={`relative inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-all cursor-pointer ${micColors}`}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${micClasses}`}
       >
-        {localSpeaking && (
-          <span
+        {micMode === 'muted' || micDenied ? (
+          <MicOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        ) : (
+          <Mic
+            className={`w-3.5 h-3.5 shrink-0 ${localSpeaking ? 'animate-pulse' : ''}`}
             aria-hidden="true"
-            className="absolute -inset-1 rounded-xl border-2 border-emerald-400/80 animate-ping pointer-events-none"
           />
         )}
-        {micMode === 'muted' ? (
-          <MicOff className="w-4 h-4" aria-hidden="true" />
+        <span>{micLabel}</span>
+      </button>
+
+      <button
+        type="button"
+        data-testid="voice-deafen-btn"
+        data-deafened={deafened ? 'true' : 'false'}
+        onClick={onToggleDeafen}
+        aria-label={deafened ? 'Undeafen incoming voice chat' : 'Deafen incoming voice chat'}
+        title={
+          deafened
+            ? 'Incoming voice muted (click to hear opponent)'
+            : peerConnected
+            ? 'Voice connected (click to mute incoming audio)'
+            : 'Listening for opponent voice (click to deafen)'
+        }
+        className={`p-1.5 rounded-md border text-xs transition-colors cursor-pointer ${
+          deafened
+            ? 'bg-rose-50 border-rose-300 text-rose-700 hover:bg-rose-100'
+            : peerConnected
+            ? 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+        }`}
+      >
+        {deafened ? (
+          <HeadphoneOff className="w-3.5 h-3.5" aria-hidden="true" />
         ) : (
-          <Mic className="w-4 h-4" aria-hidden="true" />
-        )}
-        {micMode === 'ptt' && (
-          <span
-            aria-hidden="true"
-            className="absolute -bottom-1 -right-1 px-1 rounded bg-slate-950 text-[8px] font-mono font-extrabold text-amber-300 border border-amber-400/70 leading-tight"
-          >
-            V
-          </span>
+          <Headphones className="w-3.5 h-3.5" aria-hidden="true" />
         )}
       </button>
 
-      {/* Incoming Headphone Button: Audio On (White) <-> Deafened/Muted (Red slash) */}
       <button
         type="button"
-        data-testid="hud-headphone-btn"
-        data-deafened={deafened ? 'true' : 'false'}
-        title={
-          deafened
-            ? 'Incoming Audio Deafened — Click to Unmute'
-            : 'Incoming Audio On — Click to Deafen'
-        }
-        aria-label={
-          deafened
-            ? 'Incoming Audio Deafened — Click to Unmute'
-            : 'Incoming Audio On — Click to Deafen'
-        }
-        onClick={onToggleDeafen}
-        className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-all cursor-pointer ${headphoneColors}`}
+        data-testid="voice-chat-disable-btn"
+        onClick={onToggleVoiceEnabled}
+        aria-label="Leave Voice Chat"
+        title="Turn off voice chat and disconnect microphone"
+        className="p-1.5 rounded-md bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 text-slate-500 hover:text-rose-700 transition-colors cursor-pointer"
       >
-        {deafened ? (
-          <HeadphoneOff className="w-4 h-4" aria-hidden="true" />
-        ) : (
-          <Headphones className="w-4 h-4" aria-hidden="true" />
-        )}
+        <PhoneOff className="w-3.5 h-3.5" aria-hidden="true" />
       </button>
     </div>
   );

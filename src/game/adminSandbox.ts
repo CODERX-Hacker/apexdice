@@ -11,21 +11,21 @@ import {
 
 export interface OfflineAdminCheats {
   godModeP1: boolean;
+  godModeP2?: boolean;
   oneHitKoP1: boolean;
+  oneHitKoP2?: boolean;
   forcedRollP1: number | null; // null = normal random, 1..6 = force every die face
   forcedRollP2: number | null;
 }
 
 export const DEFAULT_OFFLINE_ADMIN_CHEATS: OfflineAdminCheats = {
   godModeP1: false,
+  godModeP2: false,
   oneHitKoP1: false,
+  oneHitKoP2: false,
   forcedRollP1: null,
   forcedRollP2: null,
 };
-
-function isOfflineMatch(state: GameState): boolean {
-  return state.mode !== 'online';
-}
 
 function appendAdminLog(state: GameState, text: string): GameState['log'] {
   const entry = {
@@ -53,8 +53,8 @@ export function buildForcedDiceRng(forcedFace: number | null): () => number {
 }
 
 /**
- * Grants any skill from the catalog at Lv.1 or Lv.2 and equips it into the seat's active skills
- * (offline matches only).
+ * Grants any skill from the catalog at Lv.1 or Lv.2 and equips it into the seat's active skills.
+ * Works across all match modes (AI, Local, Demo, and Online).
  */
 export function adminGrantAndEquipSkill(
   state: GameState,
@@ -62,7 +62,6 @@ export function adminGrantAndEquipSkill(
   code: string,
   level: AttackLevel = 2,
 ): GameState {
-  if (!isOfflineMatch(state)) return state;
   const spec = code === STARTER_ATTACK.code ? STARTER_ATTACK : getAttackSpec(code);
   if (!spec) return state;
 
@@ -110,7 +109,6 @@ export function adminGrantAndEquipSkill(
  * Removes a skill from the seat's active bar (always keeping Basic Toss fallback if empty).
  */
 export function adminUnequipSkill(state: GameState, seat: SeatId, code: string): GameState {
-  if (!isOfflineMatch(state)) return state;
   const player = state.players[seat];
   const filtered = player.activeSkills.filter((c) => c !== code);
   const nextActive = filtered.length > 0 ? filtered : ['0.0'];
@@ -143,7 +141,6 @@ export function adminUnequipSkill(state: GameState, seat: SeatId, code: string):
  * Grants all 20 skills at Lv.2 to a seat's owned arsenal so they can swap freely anytime.
  */
 export function adminUnlockAllSkills(state: GameState, seat: SeatId): GameState {
-  if (!isOfflineMatch(state)) return state;
   const player = state.players[seat];
   const allOwned = [
     { code: STARTER_ATTACK.code, level: 2 as AttackLevel },
@@ -169,7 +166,6 @@ export function adminAdjustHp(
   value: number,
   mode: 'set' | 'delta' | 'full',
 ): GameState {
-  if (!isOfflineMatch(state)) return state;
   const player = state.players[seat];
   let nextMaxHp = player.maxHp;
   let nextHp = player.hp;
@@ -205,7 +201,6 @@ export function adminAdjustCredits(
   amount: number,
   mode: 'add' | 'set' = 'add',
 ): GameState {
-  if (!isOfflineMatch(state)) return state;
   const player = state.players[seat];
   const nextCredits =
     mode === 'set'
@@ -227,7 +222,6 @@ export function adminAdjustCredits(
 }
 
 export function adminSetWins(state: GameState, seat: SeatId, wins: number): GameState {
-  if (!isOfflineMatch(state)) return state;
   const player = state.players[seat];
   const clamped = Math.max(0, Math.min(state.config.targetWins, Math.round(wins)));
   return {
@@ -245,7 +239,6 @@ export function adminSetWins(state: GameState, seat: SeatId, wins: number): Game
 }
 
 export function adminSetCharm(state: GameState, seat: SeatId, charmId: string | null): GameState {
-  if (!isOfflineMatch(state)) return state;
   const spec = charmId ? getCharmSpec(charmId) : null;
   const nextCharms = {
     p1: state.activeCharms?.p1 ?? null,
@@ -262,7 +255,6 @@ export function adminSetCharm(state: GameState, seat: SeatId, charmId: string | 
 }
 
 export function adminSetFinalKo(state: GameState, seat: SeatId, koId: FinalKoId | null): GameState {
-  if (!isOfflineMatch(state)) return state;
   const spec = koId ? getFinalKoSpec(koId) : null;
   const nextKos = {
     p1: state.activeFinalKos?.p1 ?? null,
@@ -279,7 +271,6 @@ export function adminSetFinalKo(state: GameState, seat: SeatId, koId: FinalKoId 
 }
 
 export function adminSetRoundModifier(state: GameState, modifier: RoundModifierId): GameState {
-  if (!isOfflineMatch(state)) return state;
   return {
     ...state,
     roundModifier: modifier,
@@ -292,7 +283,6 @@ export function adminSkipToPhase(
   state: GameState,
   target: 'shop' | 'battle',
 ): GameState {
-  if (!isOfflineMatch(state)) return state;
   if (target === 'shop') {
     return {
       ...state,
@@ -321,77 +311,86 @@ export function adminSkipToPhase(
 }
 
 /**
- * Applies Offline Admin combat cheats (God Mode for P1, One-Hit KO for P1) right after a clash resolves.
- * Strictly no-op in Online PvP.
+ * Applies Admin combat cheats (God Mode for P1, One-Hit KO for P1) right after a clash resolves.
  */
 export function applyOfflineAdminCombatCheats(
   prevState: GameState,
   nextState: GameState,
   cheats: OfflineAdminCheats,
 ): GameState {
-  if (!isOfflineMatch(nextState) || !nextState.lastClash) return nextState;
+  if (!nextState.lastClash) return nextState;
 
   let patched = nextState;
 
-  // God Mode: P1 never takes HP loss or dies
-  if (cheats.godModeP1 && patched.lastClash && patched.players.p1.hp < prevState.players.p1.hp) {
-    const restoredHp = Math.max(1, prevState.players.p1.hp);
-    const wasP1Ko = patched.players.p1.hp <= 0;
-    const currentClash = patched.lastClash;
-    patched = {
-      ...patched,
-      players: {
-        ...patched.players,
-        p1: { ...patched.players.p1, hp: restoredHp },
-        p2: wasP1Ko
-          ? { ...patched.players.p2, wins: Math.max(0, patched.players.p2.wins - 1) }
-          : patched.players.p2,
-      },
-      phase: wasP1Ko ? 'clash_result' : patched.phase,
-      roundWinner: wasP1Ko ? null : patched.roundWinner,
-      matchWinner: wasP1Ko ? null : patched.matchWinner,
-      lastClash: {
-        ...currentClash,
-        p1Hands: {
-          ...currentClash.p1Hands,
-          damageTakenTotal: 0,
-          hpLost: 0,
+  // God Mode: protected seat never takes HP loss or dies
+  for (const seat of ['p1', 'p2'] as const) {
+    const isGod = seat === 'p1' ? cheats.godModeP1 : Boolean(cheats.godModeP2);
+    const other: SeatId = seat === 'p1' ? 'p2' : 'p1';
+    if (isGod && patched.lastClash && patched.players[seat].hp < prevState.players[seat].hp) {
+      const restoredHp = Math.max(1, prevState.players[seat].hp);
+      const wasKo = patched.players[seat].hp <= 0;
+      const currentClash = patched.lastClash;
+      const handKey = seat === 'p1' ? 'p1Hands' : 'p2Hands';
+      patched = {
+        ...patched,
+        players: {
+          ...patched.players,
+          [seat]: { ...patched.players[seat], hp: restoredHp },
+          [other]: wasKo
+            ? { ...patched.players[other], wins: Math.max(0, patched.players[other].wins - 1) }
+            : patched.players[other],
         },
-        summary: `${currentClash.summary} [God Mode protected ${patched.players.p1.name}]`,
-      },
-    };
+        phase: wasKo ? 'clash_result' : patched.phase,
+        roundWinner: wasKo ? null : patched.roundWinner,
+        matchWinner: wasKo ? null : patched.matchWinner,
+        lastClash: {
+          ...currentClash,
+          [handKey]: {
+            ...currentClash[handKey],
+            damageTakenTotal: 0,
+            hpLost: 0,
+          },
+          summary: `${currentClash.summary} [God Mode protected ${patched.players[seat].name}]`,
+        },
+      };
+    }
   }
 
-  // One-Hit KO: Any P1 clash win or damage dealt immediately drops P2 to 0 HP!
-  if (
-    cheats.oneHitKoP1 &&
-    patched.lastClash &&
-    patched.lastClash.winnerSeat === 'p1' &&
-    patched.players.p2.hp > 0
-  ) {
-    const nextP1Wins = Math.min(patched.config.targetWins, prevState.players.p1.wins + 1);
-    const isMatchWon = nextP1Wins >= patched.config.targetWins;
-    patched = {
-      ...patched,
-      phase: isMatchWon ? 'match_over' : 'round_over',
-      roundWinner: 'p1',
-      matchWinner: isMatchWon ? 'p1' : null,
-      players: {
-        ...patched.players,
-        p1: { ...patched.players.p1, wins: nextP1Wins },
-        p2: { ...patched.players.p2, hp: 0 },
-      },
-      lastClash: {
-        ...patched.lastClash,
-        damageDealt: Math.max(patched.lastClash.damageDealt, prevState.players.p2.hp),
-        p2Hands: {
-          ...patched.lastClash.p2Hands,
-          hpLost: prevState.players.p2.hp,
-          damageTakenTotal: prevState.players.p2.hp,
+  // One-Hit KO: winning clash immediately drops opponent to 0 HP!
+  for (const seat of ['p1', 'p2'] as const) {
+    const isOhko = seat === 'p1' ? cheats.oneHitKoP1 : Boolean(cheats.oneHitKoP2);
+    const other: SeatId = seat === 'p1' ? 'p2' : 'p1';
+    const otherHandKey = other === 'p1' ? 'p1Hands' : 'p2Hands';
+    if (
+      isOhko &&
+      patched.lastClash &&
+      patched.lastClash.winnerSeat === seat &&
+      patched.players[other].hp > 0
+    ) {
+      const nextWins = Math.min(patched.config.targetWins, prevState.players[seat].wins + 1);
+      const isMatchWon = nextWins >= patched.config.targetWins;
+      patched = {
+        ...patched,
+        phase: isMatchWon ? 'match_over' : 'round_over',
+        roundWinner: seat,
+        matchWinner: isMatchWon ? seat : null,
+        players: {
+          ...patched.players,
+          [seat]: { ...patched.players[seat], wins: nextWins },
+          [other]: { ...patched.players[other], hp: 0 },
         },
-        summary: `ADMIN ONE-HIT KO! ${patched.players.p1.name} obliterated ${patched.players.p2.name}!`,
-      },
-    };
+        lastClash: {
+          ...patched.lastClash,
+          damageDealt: Math.max(patched.lastClash.damageDealt, prevState.players[other].hp),
+          [otherHandKey]: {
+            ...patched.lastClash[otherHandKey],
+            hpLost: prevState.players[other].hp,
+            damageTakenTotal: prevState.players[other].hp,
+          },
+          summary: `ADMIN ONE-HIT KO! ${patched.players[seat].name} obliterated ${patched.players[other].name}!`,
+        },
+      };
+    }
   }
 
   return patched;
@@ -399,14 +398,13 @@ export function applyOfflineAdminCombatCheats(
 
 /**
  * Builds an instant match-winning state & ClashOutcome so an Admin can trigger ANY Final KO finisher
- * immediately inside an offline match from either side (Left->Right or Right->Left).
+ * immediately inside any match from either side (Left->Right or Right->Left).
  */
 export function adminBuildInstantFinisherState(
   state: GameState,
   killerSeat: SeatId,
   koId: FinalKoId,
 ): { nextState: GameState; clash: ClashOutcome } | null {
-  if (!isOfflineMatch(state)) return null;
   const spec = getFinalKoSpec(koId) ?? FINAL_KO_CATALOG[0];
   const victimSeat: SeatId = killerSeat === 'p1' ? 'p2' : 'p1';
   const killer = state.players[killerSeat];

@@ -9,6 +9,7 @@ import {
   Link2,
   LogIn,
   LogOut,
+  Mic,
   PlusCircle,
   RefreshCcw,
   UserCheck,
@@ -51,7 +52,7 @@ interface OnlineRoomModalProps {
   onQuickGuestSignIn: () => Promise<void>;
   onOpenGuestAuth: (mode?: 'register' | 'login') => void;
   onSignOut: () => Promise<void>;
-  onRoomEntered: (code: string, seat: SeatId) => void;
+  onRoomEntered: (code: string, seat: SeatId, enableVoice?: boolean) => void;
   onOpenCustomSetup: () => void;
 }
 
@@ -86,6 +87,7 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
   const [copiedHelp, setCopiedHelp] = useState(false);
   const [activeRoomsList, setActiveRoomsList] = useState<OnlineRoomData[]>([]);
   const [loadingActive, setLoadingActive] = useState(false);
+  const [enableVoiceOnJoin, setEnableVoiceOnJoin] = useState(false);
 
   useEffect(() => {
     const normalized = normalizeRoomCode(initialJoinCode);
@@ -170,7 +172,7 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
     setBusy(true);
     try {
       const res = await createOnlineRoom(config, effectiveName, profile?.equippedFinalKoId ?? null);
-      onRoomEntered(res.code, res.seat);
+      onRoomEntered(res.code, res.seat, enableVoiceOnJoin);
     } catch (err) {
       setError(formatRoomServiceError(err));
     } finally {
@@ -185,7 +187,7 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
     setBusy(true);
     try {
       const res = await joinOnlineRoom(joinCode, effectiveName);
-      onRoomEntered(res.code, res.seat);
+      onRoomEntered(res.code, res.seat, enableVoiceOnJoin);
     } catch (err) {
       setError(formatRoomServiceError(err));
     } finally {
@@ -199,7 +201,7 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
     setBusy(true);
     try {
       const res = await joinOnlineRoom(code, effectiveName);
-      onRoomEntered(res.code, res.seat);
+      onRoomEntered(res.code, res.seat, enableVoiceOnJoin);
     } catch (err) {
       setError(formatRoomServiceError(err));
     } finally {
@@ -559,6 +561,33 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* Optional Room Voice Chat Opt-in */}
+              <label className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 cursor-pointer hover:border-emerald-300 transition-colors">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Mic
+                    className={`w-4 h-4 shrink-0 ${
+                      enableVoiceOnJoin ? 'text-emerald-600' : 'text-slate-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900">
+                      Optional Room Voice Chat
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      Off by default · Starts in Push-to-Talk (Hold V) when enabled
+                    </div>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  data-testid="online-voice-opt-in"
+                  checked={enableVoiceOnJoin}
+                  onChange={(e) => setEnableVoiceOnJoin(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 rounded cursor-pointer shrink-0"
+                />
+              </label>
             </>
           )}
 

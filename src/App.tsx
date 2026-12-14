@@ -93,7 +93,6 @@ import {
   upgradeOwnedAttack,
 } from './game/engine';
 import { resolveFinalKoDirection, resolveFinalKoMoveId } from './game/finalKoRenderer';
-import { cycleMicMode, MicMode } from './game/proximityAudio';
 import { chooseAiAttack, getCoachAdvice, runAiShopTurn } from './game/ai';
 import {
   AiDifficulty,
@@ -105,6 +104,7 @@ import {
   SeatId,
   TossReward,
 } from './game/types';
+import { cycleMicMode, MicMode } from './game/proximityAudio';
 import {
   cancelWaitingRoom,
   commitOnlineLockReady,
@@ -127,7 +127,6 @@ import { ShopScreen } from './components/ShopScreen';
 import { QuadrantBoard } from './components/PlayerQuadrant';
 import { BattleBar } from './components/ShopAndDiceDock';
 import { StickFigureClashCanvas } from './components/StickFigureClashCanvas';
-import { VoiceAudioHud } from './components/VoiceAudioHud';
 import { GuidebookModal } from './components/GuidebookModal';
 import { CustomMatchModal } from './components/CustomMatchModal';
 import { OnlineRoomModal, WaitingLobbyBanner } from './components/OnlineRoomModal';
@@ -135,6 +134,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { OfflineAdminSandboxModal } from './components/OfflineAdminSandboxModal';
 import { GuestAuthModal } from './components/GuestAuthModal';
+import { VoiceAudioHud } from './components/VoiceAudioHud';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 function ApexDiceApp() {
@@ -195,19 +195,22 @@ function ApexDiceApp() {
   const [roomStatus, setRoomStatus] = useState<OnlineRoomData['status'] | null>(null);
   const [onlineNotice, setOnlineNotice] = useState('');
 
-  // Proximity Voice Chat & Dual-Button Audio HUD state
+  // Optional Room Voice Chat state (disabled by default until player opts in)
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [micMode, setMicMode] = useState<MicMode>('muted');
   const [pttPressed, setPttPressed] = useState(false);
   const [deafened, setDeafened] = useState(false);
-  const [isFinalKoCinemaActive, setIsFinalKoCinemaActive] = useState(false);
   const [voiceSnap, setVoiceSnap] = useState<VoiceTelemetrySnapshot>({
+    enabled: false,
     localSpeaking: false,
     remoteSpeaking: false,
     micPermission: 'idle',
     peerConnected: false,
+    proximityZone: 'mid',
   });
   const voiceControllerRef = useRef<ProximityVoiceController | null>(null);
 
+  const [isFinalKoCinemaActive, setIsFinalKoCinemaActive] = useState(false);
   const animTimerRef = useRef<number | null>(null);
   const headerLogoTapRef = useRef(createLogoTapState());
   const lastAnimatedClashKeyRef = useRef<string>('');
@@ -225,90 +228,6 @@ function ApexDiceApp() {
   useEffect(() => {
     document.body.dataset.state = screen;
   }, [screen]);
-
-  // Lifecycle for Proximity Voice Controller
-  useEffect(() => {
-    const controller = new ProximityVoiceController();
-    voiceControllerRef.current = controller;
-    const unsub = controller.subscribe(setVoiceSnap);
-    return () => {
-      unsub();
-      controller.dispose();
-      voiceControllerRef.current = null;
-    };
-  }, []);
-
-  // Push Mic/PTT/Deafen HUD controls into the voice controller
-  useEffect(() => {
-    void voiceControllerRef.current?.setVoiceControls(micMode, pttPressed, deafened);
-  }, [deafened, micMode, pttPressed]);
-
-  // Bind Push-to-Talk (hold V) when in PTT mode during active gameplay
-  useEffect(() => {
-    if (screen !== 'playing' || micMode !== 'ptt') {
-      setPttPressed(false);
-      return;
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-      if (e.key === 'v' || e.key === 'V') {
-        setPttPressed(true);
-      }
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'v' || e.key === 'V') {
-        setPttPressed(false);
-      }
-    };
-    const onBlur = () => setPttPressed(false);
-
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
-      setPttPressed(false);
-    };
-  }, [micMode, screen]);
-
-  // Connect WebRTC proximity voice signaling for live online rooms
-  useEffect(() => {
-    const controller = voiceControllerRef.current;
-    if (!controller) return;
-    if (
-      screen === 'playing' &&
-      gameState.mode === 'online' &&
-      activeRoomCode &&
-      myOnlineSeat &&
-      roomStatus === 'playing'
-    ) {
-      controller.connectOnlineRoom(activeRoomCode, myOnlineSeat);
-      return () => {
-        controller.disconnectOnlineRoom();
-      };
-    }
-    controller.disconnectOnlineRoom();
-    return undefined;
-  }, [activeRoomCode, gameState.mode, myOnlineSeat, roomStatus, screen]);
-
-  const handleStickmanDistanceChange = useCallback(
-    (distanceNorm: number, relativeHorizontal: number) => {
-      voiceControllerRef.current?.setStickmanDistance(distanceNorm, relativeHorizontal);
-    },
-    [],
-  );
-
-  const p1Speaking =
-    gameState.mode === 'online' && myOnlineSeat === 'p2'
-      ? voiceSnap.remoteSpeaking
-      : voiceSnap.localSpeaking;
-  const p2Speaking =
-    gameState.mode === 'online' && myOnlineSeat === 'p2'
-      ? voiceSnap.localSpeaking
-      : voiceSnap.remoteSpeaking;
 
   // Load global arena config (banner, maintenance mode, default match tuning)
   useEffect(() => {
@@ -679,6 +598,9 @@ function ApexDiceApp() {
         setActiveRoomCode(null);
         setMyOnlineSeat(null);
         setRoomStatus(null);
+        setVoiceEnabled(false);
+        setMicMode('muted');
+        setPttPressed(false);
         setScreen('title');
       },
       (err) => {
@@ -688,6 +610,113 @@ function ApexDiceApp() {
     return unsub;
   }, [activeRoomCode]);
 
+  // Lifecycle & spatial sync for optional online Voice Chat
+  useEffect(() => {
+    const controller = new ProximityVoiceController();
+    voiceControllerRef.current = controller;
+    const unsub = controller.subscribe(setVoiceSnap);
+    return () => {
+      unsub();
+      controller.dispose();
+      voiceControllerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    void voiceControllerRef.current?.setVoiceControls(
+      voiceEnabled && screen === 'playing' && gameState.mode === 'online',
+      micMode,
+      pttPressed,
+      deafened,
+    );
+  }, [deafened, gameState.mode, micMode, pttPressed, screen, voiceEnabled]);
+
+  useEffect(() => {
+    const controller = voiceControllerRef.current;
+    if (!controller) return;
+    if (
+      voiceEnabled &&
+      screen === 'playing' &&
+      gameState.mode === 'online' &&
+      activeRoomCode &&
+      myOnlineSeat &&
+      roomStatus === 'playing'
+    ) {
+      controller.connectOnlineRoom(activeRoomCode, myOnlineSeat);
+    } else {
+      controller.disconnectOnlineRoom();
+    }
+  }, [activeRoomCode, gameState.mode, myOnlineSeat, roomStatus, screen, voiceEnabled]);
+
+  // Hold V for Push-to-Talk when optional Voice Chat is enabled in PTT mode
+  useEffect(() => {
+    if (
+      screen !== 'playing' ||
+      gameState.mode !== 'online' ||
+      !voiceEnabled ||
+      micMode !== 'ptt'
+    ) {
+      setPttPressed(false);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (e.key === 'v' || e.key === 'V') {
+        setPttPressed(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'v' || e.key === 'V') {
+        setPttPressed(false);
+      }
+    };
+    const onBlur = () => setPttPressed(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [gameState.mode, micMode, screen, voiceEnabled]);
+
+  const handleStickmanDistanceChange = useCallback(
+    (distanceNorm: number, relativeHorizontal: number) => {
+      voiceControllerRef.current?.setStickmanDistance(distanceNorm, relativeHorizontal);
+    },
+    [],
+  );
+
+  const handleToggleVoiceEnabled = useCallback(() => {
+    setVoiceEnabled((prev) => {
+      const next = !prev;
+      setMicMode(next ? 'ptt' : 'muted');
+      setPttPressed(false);
+      return next;
+    });
+  }, []);
+
+  const handleCycleMicMode = useCallback(() => {
+    setMicMode((prev) => cycleMicMode(prev));
+    setPttPressed(false);
+  }, []);
+
+  const handleToggleDeafen = useCallback(() => {
+    setDeafened((prev) => !prev);
+  }, []);
+
+  const p1Speaking =
+    voiceEnabled &&
+    gameState.mode === 'online' &&
+    (myOnlineSeat === 'p2' ? voiceSnap.remoteSpeaking : voiceSnap.localSpeaking);
+  const p2Speaking =
+    voiceEnabled &&
+    gameState.mode === 'online' &&
+    (myOnlineSeat === 'p2' ? voiceSnap.localSpeaking : voiceSnap.remoteSpeaking);
+
   const commitState = useCallback(
     (next: GameState, deferGameOverForClash = false) => {
       setGameState(next);
@@ -696,12 +725,12 @@ function ApexDiceApp() {
         setScreen('gameover');
       }
       if (next.mode === 'online' && activeRoomCode) {
-        void pushRoomGameState(activeRoomCode, next).catch((err) => {
+        void pushRoomGameState(activeRoomCode, next, roomStatus === 'waiting').catch((err) => {
           setOnlineNotice(formatRoomServiceError(err));
         });
       }
     },
-    [activeRoomCode],
+    [activeRoomCode, roomStatus],
   );
 
   const triggerHitFeedback = useCallback((defender: SeatId, heavy: boolean) => {
@@ -727,6 +756,9 @@ function ApexDiceApp() {
       setActiveRoomCode(null);
       setMyOnlineSeat(null);
       setRoomStatus(null);
+      setVoiceEnabled(false);
+      setMicMode('muted');
+      setPttPressed(false);
       setOnlineNotice('');
       setMatchConfig(cfg);
       setAiDifficulty(diff);
@@ -999,13 +1031,13 @@ function ApexDiceApp() {
       if (gameState.mode === 'online' && myOnlineSeat !== seat) return;
 
       const forcedFace =
-        canUseOfflineAdmin && gameState.mode !== 'online'
+        canUseOfflineAdmin
           ? seat === 'p1'
             ? offlineAdminCheats.forcedRollP1
             : offlineAdminCheats.forcedRollP2
           : null;
       let next = rollPlayerClashDice(gameState, seat, buildForcedDiceRng(forcedFace));
-      if (canUseOfflineAdmin && gameState.mode !== 'online' && next.lastClash) {
+      if (canUseOfflineAdmin && next.lastClash) {
         next = applyOfflineAdminCombatCheats(gameState, next, offlineAdminCheats);
       }
       const clashKey = `${next.roundNumber}-${next.turnNumber}`;
@@ -1060,7 +1092,7 @@ function ApexDiceApp() {
 
   const handleAdminTriggerFinalKo = useCallback(
     (killerSeat: SeatId, koId: FinalKoId) => {
-      if (!canUseOfflineAdmin || gameState.mode === 'online') return;
+      if (!canUseOfflineAdmin) return;
       const built = adminBuildInstantFinisherState(gameState, killerSeat, koId);
       if (!built) return;
       const clashKey = `admin_ko_${Date.now().toString(36)}`;
@@ -1224,6 +1256,9 @@ function ApexDiceApp() {
     setActiveRoomCode(null);
     setMyOnlineSeat(null);
     setRoomStatus(null);
+    setVoiceEnabled(false);
+    setMicMode('muted');
+    setPttPressed(false);
     setScreen('title');
   };
 
@@ -1258,27 +1293,7 @@ function ApexDiceApp() {
 
   return (
     <div className={screen === 'title' ? 'min-h-screen bg-[#0D1A18] text-[#F1ECE1]' : 'min-h-screen bg-white text-slate-900'}>
-      {/* DUAL-BUTTON PROXIMITY VOICE AUDIO HUD (Top-Right Corner during gameplay; hidden during Final KO cinema & modals) */}
-      {screen === 'playing' &&
-        !isFinalKoCinemaActive &&
-        !profileOpen &&
-        !guideOpen &&
-        !customOpen &&
-        !onlineOpen &&
-        !adminOpen &&
-        !offlineSandboxOpen &&
-        !guestAuthOpen && (
-        <VoiceAudioHud
-          micMode={micMode}
-          pttPressed={pttPressed}
-          deafened={deafened}
-          localSpeaking={voiceSnap.localSpeaking}
-          micPermission={voiceSnap.micPermission}
-          onCycleMic={() => setMicMode((prev) => cycleMicMode(prev))}
-          onToggleDeafen={() => setDeafened((prev) => !prev)}
-          onPttChange={setPttPressed}
-        />
-      )}
+
 
       {/* TURN-WISE STICK-FIGURE CLASH ARENA OVERLAY (Connected to "Clash!" Button) */}
       {showStickmanArena && (
@@ -1356,7 +1371,7 @@ function ApexDiceApp() {
           }`}
         >
           {/* Clean Minimal White Header Bar */}
-          <header className="flex flex-wrap items-center justify-between gap-2 pb-3 pr-24 sm:pr-28 border-b border-slate-200">
+          <header className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
             <div className="flex flex-wrap items-center gap-2.5 min-w-0">
               <button
                 type="button"
@@ -1403,17 +1418,37 @@ function ApexDiceApp() {
               )}
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                data-testid="hud-offline-admin-btn"
-                onClick={() => setOfflineSandboxOpen(true)}
-                aria-label="Open Offline Admin Sandbox"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-900 text-xs font-semibold text-amber-300 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
-              >
-                <ShieldAlert className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-                Admin
-              </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {gameState.mode === 'online' && (
+                <VoiceAudioHud
+                  voiceEnabled={voiceEnabled}
+                  micMode={micMode}
+                  pttPressed={pttPressed}
+                  deafened={deafened}
+                  localSpeaking={voiceSnap.localSpeaking}
+                  peerConnected={voiceSnap.peerConnected}
+                  micPermission={voiceSnap.micPermission}
+                  onToggleVoiceEnabled={handleToggleVoiceEnabled}
+                  onCycleMicMode={handleCycleMicMode}
+                  onToggleDeafen={handleToggleDeafen}
+                />
+              )}
+              {(gameState.mode !== 'online' || canUseOfflineAdmin) && (
+                <button
+                  type="button"
+                  data-testid="hud-offline-admin-btn"
+                  onClick={() => setOfflineSandboxOpen(true)}
+                  aria-label={
+                    gameState.mode === 'online'
+                      ? 'Open Online Admin Sandbox'
+                      : 'Open Offline Admin Sandbox'
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-900 text-xs font-semibold text-amber-300 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                  Admin
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="hud-profile-btn"
@@ -1946,7 +1981,7 @@ function ApexDiceApp() {
           setGuestAuthOpen(true);
         }}
         onSignOut={handleSignOut}
-        onRoomEntered={(code, seat) => {
+        onRoomEntered={(code, seat, enableVoice = false) => {
           clearTimers();
           setActiveClashOverlay(null);
           lastAnimatedClashKeyRef.current = '';
@@ -1956,6 +1991,9 @@ function ApexDiceApp() {
           setActiveRoomCode(code);
           setMyOnlineSeat(seat);
           setRoomStatus(seat === 'p1' ? 'waiting' : 'playing');
+          setVoiceEnabled(Boolean(enableVoice));
+          setMicMode(enableVoice ? 'ptt' : 'muted');
+          setPttPressed(false);
           const initialOnline = createInitialMatch(
             matchConfig,
             'online',
@@ -1996,6 +2034,7 @@ function ApexDiceApp() {
 
       <OfflineAdminSandboxModal
         open={offlineSandboxOpen}
+        defaultSeat={myOnlineSeat ?? 'p1'}
         gameState={gameState}
         cheats={offlineAdminCheats}
         onClose={() => setOfflineSandboxOpen(false)}

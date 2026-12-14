@@ -62,6 +62,7 @@ export interface OnlineRoomPlayerPayload {
   attacks: OwnedAttack[];
   activeSkills: string[];
   finalKoId?: string | null;
+  charmId?: string | null;
 }
 
 export interface OnlineRoomData {
@@ -192,12 +193,16 @@ function fromCoinTossPayload(ct?: OnlineCoinTossPayload): CoinTossState {
   };
 }
 
-function toPlayerPayload(p: PlayerState, finalKoId?: string | null): OnlineRoomPlayerPayload {
+function toPlayerPayload(
+  p: PlayerState,
+  finalKoId?: string | null,
+  charmId?: string | null,
+): OnlineRoomPlayerPayload {
   const safeActive = (p.activeSkills && p.activeSkills.length > 0 ? p.activeSkills : ['0.0']).slice(0, 3);
   return {
-    hp: Math.max(0, Math.min(250, Math.round(p.hp))),
-    maxHp: Math.max(20, Math.min(250, Math.round(p.maxHp))),
-    credits: Math.max(0, Math.min(200, Math.round(p.credits))),
+    hp: Math.max(0, Math.min(999, Math.round(p.hp))),
+    maxHp: Math.max(20, Math.min(999, Math.round(p.maxHp))),
+    credits: Math.max(0, Math.min(9999, Math.round(p.credits))),
     shield: 0,
     poison: Math.max(0, Math.min(50, Math.round(p.poison))),
     wins: Math.max(0, Math.min(15, Math.round(p.wins))),
@@ -205,6 +210,7 @@ function toPlayerPayload(p: PlayerState, finalKoId?: string | null): OnlineRoomP
     attacks: p.attacks.slice(0, 25).map((a) => ({ code: a.code, level: Math.min(2, a.level) as AttackLevel })),
     activeSkills: safeActive,
     finalKoId: typeof finalKoId === 'string' && finalKoId.length <= 40 ? finalKoId : null,
+    charmId: typeof charmId === 'string' && charmId.length <= 40 ? charmId : null,
   };
 }
 
@@ -546,6 +552,10 @@ export function roomToGameState(room: OnlineRoomData, previous?: GameState | nul
     matchWinner: room.winnerSeat === 'none' ? null : room.winnerSeat,
     stats: nextStats,
     seatStats: nextSeatStats,
+    activeCharms: {
+      p1: room.p1State?.charmId ?? previous?.activeCharms?.p1 ?? null,
+      p2: room.p2State?.charmId ?? previous?.activeCharms?.p2 ?? null,
+    },
     activeFinalKos: {
       p1: room.p1State?.finalKoId ?? previous?.activeFinalKos?.p1 ?? null,
       p2: room.p2State?.finalKoId ?? previous?.activeFinalKos?.p2 ?? null,
@@ -811,12 +821,16 @@ export async function commitOnlineLockReady(
   }
 }
 
-export async function pushRoomGameState(code: string, nextState: GameState): Promise<void> {
+export async function pushRoomGameState(
+  code: string,
+  nextState: GameState,
+  preserveWaiting = false,
+): Promise<void> {
   const path = `rooms/${code}`;
   const isFinished = nextState.phase === 'match_over' && nextState.matchWinner !== null;
   const roomRef = doc(db, 'rooms', code);
   const updates = {
-    status: isFinished ? 'finished' : 'playing',
+    status: isFinished ? 'finished' : preserveWaiting ? 'waiting' : 'playing',
     winnerSeat: nextState.matchWinner ?? 'none',
     turnSeat: nextState.turnSeat,
     phase: nextState.phase,
@@ -824,15 +838,23 @@ export async function pushRoomGameState(code: string, nextState: GameState): Pro
     roundModifier: nextState.roundModifier,
     roundNumber: Math.max(1, Math.min(99, nextState.roundNumber)),
     turnNumber: Math.max(1, Math.min(999, nextState.turnNumber)),
-    p1State: toPlayerPayload(nextState.players.p1, nextState.activeFinalKos?.p1 ?? null),
-    p2State: toPlayerPayload(nextState.players.p2, nextState.activeFinalKos?.p2 ?? null),
+    p1State: toPlayerPayload(
+      nextState.players.p1,
+      nextState.activeFinalKos?.p1 ?? null,
+      nextState.activeCharms?.p1 ?? null,
+    ),
+    p2State: toPlayerPayload(
+      nextState.players.p2,
+      nextState.activeFinalKos?.p2 ?? null,
+      nextState.activeCharms?.p2 ?? null,
+    ),
     shopCompleted: nextState.shopCompleted,
     shopSpins: nextState.shopSpins.slice(0, 6),
     shopOffers: nextState.shopOffers.slice(0, 3),
     selectedAttacks: nextState.selectedAttacks,
     selectedHands: nextState.selectedHands,
     readyForClash: nextState.readyForClash,
-    clashRollSeat: nextState.clashRollSeat,
+    clashRollSeat: nextState.clashRollSeat ?? 'p1',
     clashRolls: {
       p1: toClashRollPayload(nextState.clashRolls.p1),
       p2: toClashRollPayload(nextState.clashRolls.p2),

@@ -416,33 +416,36 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.updatedAt == request.time
         && (
-          (
-            resource.data.status == 'waiting'
-            && resource.data.guestUid == ''
-            && isValidId(request.resource.data.guestUid)
-            && request.resource.data.guestUid != resource.data.hostUid
-            && request.resource.data.guestName.size() >= 1
-            && request.resource.data.status == 'playing'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'guestUid', 'guestName', 'status', 'updatedAt'
-            ])
-          )
+          isAdmin()
           || (
-            resource.data.status == 'playing'
-            && request.resource.data.guestUid == resource.data.guestUid
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'status', 'winnerSeat', 'turnSeat', 'phase', 'coinToss', 'roundModifier', 'roundNumber', 'turnNumber',
-              'p1State', 'p2State', 'shopCompleted', 'shopSpins', 'shopOffers',
-              'selectedAttacks', 'selectedHands', 'readyForClash', 'clashRollSeat', 'clashRolls',
-              'lastActionSummary', 'lastClash', 'updatedAt'
-            ])
-          )
-          || (
-            (isAdmin() || isStaffMember())
-            && request.resource.data.guestUid == resource.data.guestUid
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'status', 'winnerSeat', 'phase', 'lastActionSummary', 'updatedAt'
-            ])
+            (
+              resource.data.status == 'waiting'
+              && resource.data.guestUid == ''
+              && isValidId(request.resource.data.guestUid)
+              && request.resource.data.guestUid != resource.data.hostUid
+              && request.resource.data.guestName.size() >= 1
+              && request.resource.data.status == 'playing'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'guestUid', 'guestName', 'status', 'updatedAt'
+              ])
+            )
+            || (
+              resource.data.status == 'playing'
+              && request.resource.data.guestUid == resource.data.guestUid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'winnerSeat', 'turnSeat', 'phase', 'coinToss', 'roundModifier', 'roundNumber', 'turnNumber',
+                'p1State', 'p2State', 'shopCompleted', 'shopSpins', 'shopOffers',
+                'selectedAttacks', 'selectedHands', 'readyForClash', 'clashRollSeat', 'clashRolls',
+                'lastActionSummary', 'lastClash', 'updatedAt'
+              ])
+            )
+            || (
+              isStaffMember()
+              && request.resource.data.guestUid == resource.data.guestUid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'winnerSeat', 'phase', 'lastActionSummary', 'updatedAt'
+              ])
+            )
           )
         );
 

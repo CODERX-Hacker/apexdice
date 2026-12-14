@@ -34,6 +34,7 @@ import { AttackClass, AttackLevel, GameState, SeatId } from '../game/types';
 
 interface OfflineAdminSandboxModalProps {
   open: boolean;
+  defaultSeat?: SeatId;
   gameState: GameState;
   cheats: OfflineAdminCheats;
   onClose: () => void;
@@ -59,6 +60,7 @@ const DICE_FACE_OPTIONS: Array<{ value: number | null; label: string }> = [
 
 export const OfflineAdminSandboxModal: React.FC<OfflineAdminSandboxModalProps> = ({
   open,
+  defaultSeat = 'p1',
   gameState,
   cheats,
   onClose,
@@ -68,10 +70,17 @@ export const OfflineAdminSandboxModal: React.FC<OfflineAdminSandboxModalProps> =
   onRestartMatch,
 }) => {
   const [tab, setTab] = useState<SandboxTab>('powers');
-  const [seat, setSeat] = useState<SeatId>('p1');
+  const [seat, setSeat] = useState<SeatId>(defaultSeat);
   const [skillLevel, setSkillLevel] = useState<AttackLevel>(2);
   const [skillQuery, setSkillQuery] = useState('');
   const [classFilter, setClassFilter] = useState<SkillClassFilter>('All');
+
+  // Sync seat with defaultSeat when modal opens or online seat changes
+  React.useEffect(() => {
+    if (open && defaultSeat) {
+      setSeat(defaultSeat);
+    }
+  }, [open, defaultSeat]);
 
   const allSkills = useMemo(() => [STARTER_ATTACK, ...ATTACK_CATALOG], []);
 
@@ -99,7 +108,7 @@ export const OfflineAdminSandboxModal: React.FC<OfflineAdminSandboxModalProps> =
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Offline Admin Sandbox"
+      aria-label="Admin Sandbox"
       data-testid="offline-admin-sandbox-modal"
       className="fixed inset-0 z-[58] bg-slate-950/60 backdrop-blur-[2px] flex justify-end"
       onClick={(e) => {
@@ -111,16 +120,22 @@ export const OfflineAdminSandboxModal: React.FC<OfflineAdminSandboxModalProps> =
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-800 shrink-0">
           <div className="min-w-0">
             <h2 className="font-display text-base font-bold text-white tracking-tight truncate">
-              Offline Admin Sandbox
+              Admin Sandbox
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5 truncate">
-              Offline match only · {gameState.mode === 'ai' ? 'Vs Robot AI' : gameState.mode === 'local' ? 'Local 2P' : 'Demo Tutor'}
+            <p className="text-xs text-amber-400 font-medium mt-0.5 truncate">
+              {gameState.mode === 'online'
+                ? 'Online PvP Match · Realtime Arena Sync'
+                : gameState.mode === 'ai'
+                ? 'Vs Robot AI Match'
+                : gameState.mode === 'local'
+                ? 'Local 2P Match'
+                : 'Demo Tutor Match'}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Offline Admin Sandbox"
+            aria-label="Close Admin Sandbox"
             data-testid="close-offline-admin-sandbox-btn"
             className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
           >
@@ -342,46 +357,66 @@ export const OfflineAdminSandboxModal: React.FC<OfflineAdminSandboxModalProps> =
               <section className="space-y-2.5 pt-4 border-t border-slate-800/80">
                 <div className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
                   <Shield className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                  Combat Overrides (Player 1)
+                  Combat Overrides ({targetPlayer.name})
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    data-testid="sandbox-toggle-godmode"
-                    onClick={() => onUpdateCheats({ ...cheats, godModeP1: !cheats.godModeP1 })}
-                    className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                      cheats.godModeP1
-                        ? 'bg-emerald-950/60 border-emerald-500/70 text-emerald-200'
-                        : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    <div>
-                      <div className="text-xs font-semibold">God Mode</div>
-                      <div className="text-[11px] text-slate-400">Zero HP loss</div>
-                    </div>
-                    <span className="font-mono text-[11px] font-bold">
-                      {cheats.godModeP1 ? 'ON' : 'OFF'}
-                    </span>
-                  </button>
+                  {(() => {
+                    const godActive = seat === 'p1' ? cheats.godModeP1 : Boolean(cheats.godModeP2);
+                    const ohkoActive = seat === 'p1' ? cheats.oneHitKoP1 : Boolean(cheats.oneHitKoP2);
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          data-testid="sandbox-toggle-godmode"
+                          onClick={() =>
+                            onUpdateCheats(
+                              seat === 'p1'
+                                ? { ...cheats, godModeP1: !cheats.godModeP1 }
+                                : { ...cheats, godModeP2: !cheats.godModeP2 },
+                            )
+                          }
+                          className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                            godActive
+                              ? 'bg-emerald-950/60 border-emerald-500/70 text-emerald-200'
+                              : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          <div>
+                            <div className="text-xs font-semibold">God Mode</div>
+                            <div className="text-[11px] text-slate-400">Zero HP loss</div>
+                          </div>
+                          <span className="font-mono text-[11px] font-bold">
+                            {godActive ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
 
-                  <button
-                    type="button"
-                    data-testid="sandbox-toggle-ohko"
-                    onClick={() => onUpdateCheats({ ...cheats, oneHitKoP1: !cheats.oneHitKoP1 })}
-                    className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                      cheats.oneHitKoP1
-                        ? 'bg-rose-950/60 border-rose-500/70 text-rose-200'
-                        : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    <div>
-                      <div className="text-xs font-semibold">One-Hit KO</div>
-                      <div className="text-[11px] text-slate-400">Win clash = instant KO</div>
-                    </div>
-                    <span className="font-mono text-[11px] font-bold">
-                      {cheats.oneHitKoP1 ? 'ON' : 'OFF'}
-                    </span>
-                  </button>
+                        <button
+                          type="button"
+                          data-testid="sandbox-toggle-ohko"
+                          onClick={() =>
+                            onUpdateCheats(
+                              seat === 'p1'
+                                ? { ...cheats, oneHitKoP1: !cheats.oneHitKoP1 }
+                                : { ...cheats, oneHitKoP2: !cheats.oneHitKoP2 },
+                            )
+                          }
+                          className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                            ohkoActive
+                              ? 'bg-rose-950/60 border-rose-500/70 text-rose-200'
+                              : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          <div>
+                            <div className="text-xs font-semibold">One-Hit KO</div>
+                            <div className="text-[11px] text-slate-400">Win clash = instant KO</div>
+                          </div>
+                          <span className="font-mono text-[11px] font-bold">
+                            {ohkoActive ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+                      </>
+                    );
+                  })()}
                 </div>
               </section>
 
