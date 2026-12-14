@@ -326,6 +326,186 @@ class SoundManager {
       osc.stop(now + (launch ? 0.6 : 0.42));
     });
   }
+
+  /** Tailored procedural audio cues for Pack 2 signature finishers. */
+  public playPack2FinisherEffect(koId: string, impact = false): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    if (koId === 'frag_out') {
+      if (!impact) {
+        // Metallic pin ring clink
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(1920, now);
+        osc.frequency.exponentialRampToValueAtTime(1240, now + 0.14);
+        g.gain.setValueAtTime(0.08, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.17);
+      } else {
+        this.playNukeEffect(true);
+      }
+      return;
+    }
+
+    if (koId === 'black_flash') {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(impact ? 140 : 420, now);
+      osc.frequency.exponentialRampToValueAtTime(impact ? 28 : 190, now + (impact ? 0.36 : 0.22));
+      g.gain.setValueAtTime(impact ? 0.22 : 0.08, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + (impact ? 0.38 : 0.24));
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.4);
+      return;
+    }
+
+    if (koId === 'orbital_laser') {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = impact ? 'sawtooth' : 'sine';
+      osc.frequency.setValueAtTime(impact ? 880 : 1200, now);
+      osc.frequency.exponentialRampToValueAtTime(impact ? 68 : 1850, now + (impact ? 0.65 : 0.28));
+      g.gain.setValueAtTime(impact ? 0.18 : 0.07, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + (impact ? 0.68 : 0.3));
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.7);
+      return;
+    }
+
+    if (koId === 'gatling_barrage') {
+      const shots = impact ? 1 : 5;
+      for (let i = 0; i < shots; i++) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(impact ? 150 : 280 + i * 35, now + i * 0.07);
+        osc.frequency.exponentialRampToValueAtTime(impact ? 32 : 95, now + i * 0.07 + (impact ? 0.42 : 0.055));
+        g.gain.setValueAtTime(impact ? 0.22 : 0.065, now + i * 0.07);
+        g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.07 + (impact ? 0.45 : 0.06));
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + i * 0.07);
+        osc.stop(now + i * 0.07 + (impact ? 0.46 : 0.07));
+      }
+      return;
+    }
+
+    // crimson_chain, soul_reaper, magma_eruption, gravity_crush
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = koId === 'soul_reaper' ? 'sine' : 'sawtooth';
+    osc.frequency.setValueAtTime(
+      koId === 'soul_reaper' ? (impact ? 1480 : 620) : impact ? 180 : 340,
+      now,
+    );
+    osc.frequency.exponentialRampToValueAtTime(
+      koId === 'soul_reaper' ? (impact ? 420 : 940) : impact ? 42 : 120,
+      now + (impact ? 0.42 : 0.26),
+    );
+    g.gain.setValueAtTime(impact ? 0.16 : 0.07, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (impact ? 0.44 : 0.28));
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.46);
+  }
+
+  /** Tailored procedural audio cues for Pack 3 signature finishers. */
+  public playPack3FinisherEffect(koId: string, impact = false): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    if (koId === 'domain_collapse' || koId === 'judgement_cut') {
+      const slashes = impact ? 5 : 1;
+      for (let i = 0; i < slashes; i++) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = koId === 'judgement_cut' ? 'triangle' : 'sawtooth';
+        const base = koId === 'judgement_cut' ? (impact ? 1480 + i * 210 : 2100) : impact ? 640 + i * 95 : 220;
+        osc.frequency.setValueAtTime(base, now + i * 0.055);
+        osc.frequency.exponentialRampToValueAtTime(
+          koId === 'judgement_cut' ? base * 0.48 : 95,
+          now + i * 0.055 + (impact ? 0.18 : 0.14),
+        );
+        g.gain.setValueAtTime(impact ? 0.095 : 0.065, now + i * 0.055);
+        g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + (impact ? 0.2 : 0.15));
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + i * 0.055);
+        osc.stop(now + i * 0.055 + 0.22);
+      }
+      return;
+    }
+
+    if (koId === 'railgun_coin') {
+      if (!impact) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(1650, now);
+        osc.frequency.exponentialRampToValueAtTime(2420, now + 0.22);
+        g.gain.setValueAtTime(0.08, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.25);
+      } else {
+        this.playSniperShot();
+      }
+      return;
+    }
+
+    if (koId === 'time_stop' || koId === 'black_hole') {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(impact ? 240 : 480, now);
+      osc.frequency.exponentialRampToValueAtTime(impact ? 36 : 95, now + (impact ? 0.62 : 0.34));
+      g.gain.setValueAtTime(impact ? 0.22 : 0.09, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + (impact ? 0.65 : 0.36));
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.68);
+      return;
+    }
+
+    if (koId === 'mirror_dimension') {
+      this.playCryoEffect(impact);
+      return;
+    }
+
+    if (koId === 'hellfire_slam') {
+      this.playNukeEffect(impact);
+      return;
+    }
+
+    // dragon_fang
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(impact ? 190 : 320, now);
+    osc.frequency.exponentialRampToValueAtTime(impact ? 880 : 640, now + (impact ? 0.38 : 0.26));
+    g.gain.setValueAtTime(impact ? 0.16 : 0.075, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.44);
+  }
 }
 
 export const soundFx = new SoundManager();

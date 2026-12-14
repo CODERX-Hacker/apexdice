@@ -5,6 +5,7 @@ import { getDieMaxForSlot, getSkillRollInfo } from '../game/engine';
 import { FINAL_KO_DURATION_MS, renderFinalKoScene, resolveFinalKoDirection } from '../game/finalKoRenderer';
 import { FinalKoId } from '../game/profileStats';
 import { computeStickmanDistanceNormalized } from '../game/proximityAudio';
+import { isPack3SignatureFinisher } from '../game/signatureFinishersPack3';
 import { ClashOutcome, DiceRollOutcome, GameState, HandClashSnapshot, HandItemKind, SeatId } from '../game/types';
 import { soundFx } from '../utils/sound';
 
@@ -1828,6 +1829,8 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
             else if (activeFinalKoId === 'icebreaker') soundFx.playCryoEffect(false);
             else if (activeFinalKoId === 'the_nuke') soundFx.playNukeEffect(false);
             else if (activeFinalKoId === 'hollow_purple') soundFx.playHollowPurpleEffect(false);
+            else if (isPack3SignatureFinisher(activeFinalKoId)) soundFx.playPack3FinisherEffect(activeFinalKoId, false);
+            else soundFx.playPack2FinisherEffect(activeFinalKoId, false);
           }
         }
         if (!flagsRef.current.impactBurst && koProgress >= 0.62) {
@@ -1837,7 +1840,8 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
             else if (activeFinalKoId === 'icebreaker') soundFx.playCryoEffect(true);
             else if (activeFinalKoId === 'the_nuke') soundFx.playNukeEffect(true);
             else if (activeFinalKoId === 'hollow_purple') soundFx.playHollowPurpleEffect(true);
-            else soundFx.playHit(true);
+            else if (isPack3SignatureFinisher(activeFinalKoId)) soundFx.playPack3FinisherEffect(activeFinalKoId, true);
+            else soundFx.playPack2FinisherEffect(activeFinalKoId, true);
           }
         }
         ctx.clearRect(0, 0, width, height);

@@ -66,6 +66,7 @@ import { AvatarEmblem } from './AvatarEmblem';
 interface AdminPanelModalProps {
   open: boolean;
   user: User | null;
+  isSupremeAdmin?: boolean;
   authBusy?: boolean;
   authError?: string;
   globalConfig: ArenaGlobalConfig;
@@ -93,6 +94,7 @@ function formatLastSeen(lastSeenMs?: number): string {
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   open,
   user,
+  isSupremeAdmin = false,
   authBusy = false,
   authError = '',
   globalConfig,
@@ -131,7 +133,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [loginError, setLoginError] = useState('');
 
   const hasCloudAdmin = isFirebaseAdminUser(user);
-  const authorized = gateUnlocked;
+  const effectiveSupremeAdmin = Boolean(isSupremeAdmin || hasCloudAdmin);
+  const authorized = gateUnlocked && effectiveSupremeAdmin;
   const resolvedAdminEmail =
     user?.email ||
     user?.providerData?.find((p) => p.providerId === 'google.com')?.email ||
@@ -145,8 +148,19 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     setDraftConfig(globalConfig);
   }, [globalConfig]);
 
+  useEffect(() => {
+    if (!effectiveSupremeAdmin && gateUnlocked) {
+      setGateUnlocked(false);
+      onGateUnlockedChange?.(false);
+    }
+  }, [effectiveSupremeAdmin, gateUnlocked, onGateUnlockedChange]);
+
   const handleAdminGateLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!effectiveSupremeAdmin) {
+      setLoginError('Supreme Admin role required. Common players cannot unlock admin controls.');
+      return;
+    }
     setLoginError('');
     setLoginBusy(true);
     try {
@@ -161,7 +175,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       setNotice(
         hasCloudAdmin
           ? 'Admin panel unlocked with full Firebase Cloud Admin access.'
-          : 'Admin panel unlocked. Sign in with the Admin Google account below to publish cloud-wide database changes.',
+          : 'Admin panel unlocked with Supreme Admin role access.',
       );
     } finally {
       setLoginBusy(false);
@@ -475,79 +489,163 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
         {!authorized ? (
           <div className="p-6 sm:p-8 space-y-5 overflow-y-auto">
-            <div className="max-w-md mx-auto text-center space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-slate-900 text-amber-400 flex items-center justify-center mx-auto shadow-sm">
-                <KeyRound className="w-6 h-6" aria-hidden="true" />
-              </div>
-              <h3 className="font-display text-xl font-bold text-slate-900">
-                Administrator Verification
-              </h3>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                Enter your Admin ID and Password to unlock the DiceFight Control Panel.
-              </p>
-            </div>
-
-            <form
-              onSubmit={(e) => void handleAdminGateLogin(e)}
-              data-testid="admin-login-form"
-              className="max-w-md mx-auto rounded-xl bg-slate-50 border border-slate-200 p-5 space-y-4"
-            >
-              <label className="block space-y-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Admin ID</span>
-                <input
-                  type="text"
-                  data-testid="admin-id-input"
-                  autoComplete="username"
-                  maxLength={64}
-                  required
-                  value={adminIdInput}
-                  onChange={(e) => {
-                    setAdminIdInput(e.target.value);
-                    if (loginError) setLoginError('');
-                  }}
-                  placeholder="Enter admin ID"
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-amber-500"
-                />
-              </label>
-
-              <label className="block space-y-1.5 text-xs">
-                <span className="font-semibold text-slate-700">Password</span>
-                <input
-                  type="password"
-                  data-testid="admin-password-input"
-                  autoComplete="current-password"
-                  maxLength={64}
-                  required
-                  value={adminPasswordInput}
-                  onChange={(e) => {
-                    setAdminPasswordInput(e.target.value);
-                    if (loginError) setLoginError('');
-                  }}
-                  placeholder="Enter password"
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-amber-500"
-                />
-              </label>
-
-              {loginError && (
-                <div
-                  role="alert"
-                  data-testid="admin-login-error"
-                  className="rounded-lg bg-rose-50 border border-rose-300 px-3 py-2 text-xs font-medium text-rose-800"
-                >
-                  {loginError}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={loginBusy}
-                data-testid="admin-login-submit"
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-amber-400 font-bold text-sm transition-colors cursor-pointer"
+            {!effectiveSupremeAdmin ? (
+              <div
+                data-testid="admin-supreme-required"
+                className="max-w-md mx-auto rounded-2xl bg-slate-50 border-2 border-rose-200 p-6 text-center space-y-4"
               >
-                <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
-                {loginBusy ? 'Verifying...' : 'Unlock Admin Panel'}
-              </button>
-            </form>
+                <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center mx-auto">
+                  <Lock className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <div className="space-y-1.5">
+                  <h3 className="font-display text-xl font-bold text-slate-900">
+                    Supreme Admin Role Required
+                  </h3>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    Common players and non-admin accounts are not permitted to access Admin controls
+                    in offline or online matches. Sign in with the Supreme Admin Google account (
+                    <span className="font-mono font-semibold text-slate-800">{ADMIN_EMAIL}</span>)
+                    to proceed.
+                  </p>
+                </div>
+
+                {authError && (
+                  <div
+                    role="alert"
+                    data-testid="admin-auth-error"
+                    className="rounded-lg bg-rose-50 border border-rose-300 p-3 text-xs text-rose-900 text-left space-y-1.5"
+                  >
+                    <p className="font-medium">{authError}</p>
+                    {currentHost && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="px-2 py-0.5 rounded bg-white border border-rose-200 font-mono text-[11px] text-slate-900">
+                          {currentHost}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(currentHost);
+                            setCopiedHost(true);
+                            window.setTimeout(() => setCopiedHost(false), 1800);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white hover:bg-rose-100 border border-rose-200 text-rose-900 font-semibold cursor-pointer"
+                        >
+                          {copiedHost ? 'Copied' : 'Copy Hostname'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                  {onAdminGoogleSignIn && (
+                    <button
+                      type="button"
+                      disabled={authBusy}
+                      data-testid="admin-google-signin-btn"
+                      onClick={() => {
+                        onDismissAuthError?.();
+                        void onAdminGoogleSignIn();
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-sm transition-colors cursor-pointer"
+                    >
+                      <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      {authBusy ? 'Signing in...' : 'Sign In as Supreme Admin'}
+                    </button>
+                  )}
+                  {user && onSignOut && (
+                    <button
+                      type="button"
+                      disabled={authBusy}
+                      onClick={() => {
+                        onDismissAuthError?.();
+                        void onSignOut();
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-semibold text-sm cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      Sign Out
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="max-w-md mx-auto text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-slate-900 text-amber-400 flex items-center justify-center mx-auto shadow-sm">
+                    <KeyRound className="w-6 h-6" aria-hidden="true" />
+                  </div>
+                  <h3 className="font-display text-xl font-bold text-slate-900">
+                    Supreme Admin Verification
+                  </h3>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    Enter your Admin ID and Password to unlock the DiceFight Control Panel.
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={(e) => void handleAdminGateLogin(e)}
+                  data-testid="admin-login-form"
+                  className="max-w-md mx-auto rounded-xl bg-slate-50 border border-slate-200 p-5 space-y-4"
+                >
+                  <label className="block space-y-1.5 text-xs">
+                    <span className="font-semibold text-slate-700">Admin ID</span>
+                    <input
+                      type="text"
+                      data-testid="admin-id-input"
+                      autoComplete="username"
+                      maxLength={64}
+                      required
+                      value={adminIdInput}
+                      onChange={(e) => {
+                        setAdminIdInput(e.target.value);
+                        if (loginError) setLoginError('');
+                      }}
+                      placeholder="Enter admin ID"
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-amber-500"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5 text-xs">
+                    <span className="font-semibold text-slate-700">Password</span>
+                    <input
+                      type="password"
+                      data-testid="admin-password-input"
+                      autoComplete="current-password"
+                      maxLength={64}
+                      required
+                      value={adminPasswordInput}
+                      onChange={(e) => {
+                        setAdminPasswordInput(e.target.value);
+                        if (loginError) setLoginError('');
+                      }}
+                      placeholder="Enter password"
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-amber-500"
+                    />
+                  </label>
+
+                  {loginError && (
+                    <div
+                      role="alert"
+                      data-testid="admin-login-error"
+                      className="rounded-lg bg-rose-50 border border-rose-300 px-3 py-2 text-xs font-medium text-rose-800"
+                    >
+                      {loginError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={loginBusy}
+                    data-testid="admin-login-submit"
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-amber-400 font-bold text-sm transition-colors cursor-pointer"
+                  >
+                    <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    {loginBusy ? 'Verifying...' : 'Unlock Admin Panel'}
+                  </button>
+                </form>
+              </>
+            )}
           </div>
         ) : (
           <>

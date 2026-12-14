@@ -34,6 +34,7 @@ import { AttackClass, AttackLevel, GameState, SeatId } from '../game/types';
 
 interface OfflineAdminSandboxModalProps {
   open: boolean;
+  canAccess?: boolean;
   defaultSeat?: SeatId;
   gameState: GameState;
   cheats: OfflineAdminCheats;
@@ -60,6 +61,7 @@ const DICE_FACE_OPTIONS: Array<{ value: number | null; label: string }> = [
 
 export const OfflineAdminSandboxModal: React.FC<OfflineAdminSandboxModalProps> = ({
   open,
+  canAccess = true,
   defaultSeat = 'p1',
   gameState,
   cheats,
@@ -98,7 +100,7 @@ export const OfflineAdminSandboxModal: React.FC<OfflineAdminSandboxModalProps> =
     });
   }, [allSkills, classFilter, skillQuery]);
 
-  if (!open) return null;
+  if (!open || !canAccess) return null;
 
   const targetPlayer = gameState.players[seat];
   const equippedCharmId = gameState.activeCharms?.[seat] ?? null;
@@ -555,7 +557,7 @@ export const OfflineAdminSandboxModal: React.FC<OfflineAdminSandboxModalProps> =
                   onClick={() => onUpdateState(adminUnlockAllSkills(gameState, seat))}
                   className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-amber-300 whitespace-nowrap cursor-pointer"
                 >
-                  Unlock All 20 (Lv.2)
+                  Unlock All {ATTACK_CATALOG.length} (Lv.2)
                 </button>
               </div>
 

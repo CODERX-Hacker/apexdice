@@ -231,9 +231,9 @@ service cloud.firestore {
           && data.favoriteSkill is string && data.favoriteSkill.size() <= 16
           && data.unlockedBadges is list && data.unlockedBadges.size() <= 30
           && (data.unlockedBadges.size() == 0 || data.unlockedBadges[0] is string)
-          && (!('unlockedCharms' in data) || (data.unlockedCharms is list && data.unlockedCharms.size() <= 20 && (data.unlockedCharms.size() == 0 || data.unlockedCharms[0] is string)))
+          && (!('unlockedCharms' in data) || (data.unlockedCharms is list && data.unlockedCharms.size() <= 30 && (data.unlockedCharms.size() == 0 || data.unlockedCharms[0] is string)))
           && (!('equippedCharmId' in data) || data.equippedCharmId == null || (data.equippedCharmId is string && data.equippedCharmId.size() <= 40))
-          && (!('unlockedFinalKos' in data) || (data.unlockedFinalKos is list && data.unlockedFinalKos.size() <= 20 && (data.unlockedFinalKos.size() == 0 || data.unlockedFinalKos[0] is string)))
+          && (!('unlockedFinalKos' in data) || (data.unlockedFinalKos is list && data.unlockedFinalKos.size() <= 40 && (data.unlockedFinalKos.size() == 0 || data.unlockedFinalKos[0] is string)))
           && (!('equippedFinalKoId' in data) || data.equippedFinalKoId == null || (data.equippedFinalKoId is string && data.equippedFinalKoId.size() <= 40))
           && (!('isBanned' in data) || data.isBanned is bool)
           && (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 200))
@@ -426,7 +426,31 @@ service cloud.firestore {
               && request.resource.data.guestName.size() >= 1
               && request.resource.data.status == 'playing'
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                'guestUid', 'guestName', 'status', 'updatedAt'
+                'guestUid', 'guestName', 'status', 'p2State', 'updatedAt'
+              ])
+              && (
+                !request.resource.data.diff(resource.data).affectedKeys().hasAny(['p2State'])
+                || (
+                  request.resource.data.p2State.hp == resource.data.p2State.hp
+                  && request.resource.data.p2State.maxHp == resource.data.p2State.maxHp
+                  && request.resource.data.p2State.credits == resource.data.p2State.credits
+                  && request.resource.data.p2State.wins == resource.data.p2State.wins
+                  && request.resource.data.p2State.attacks == resource.data.p2State.attacks
+                  && request.resource.data.p2State.activeSkills == resource.data.p2State.activeSkills
+                )
+              )
+            )
+            || (
+              resource.data.status == 'waiting'
+              && resource.data.guestUid == ''
+              && request.resource.data.guestUid == ''
+              && request.resource.data.guestName == ''
+              && request.resource.data.status == 'waiting'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'winnerSeat', 'turnSeat', 'phase', 'coinToss', 'roundModifier', 'roundNumber', 'turnNumber',
+                'p1State', 'p2State', 'shopCompleted', 'shopSpins', 'shopOffers',
+                'selectedAttacks', 'selectedHands', 'readyForClash', 'clashRollSeat', 'clashRolls',
+                'lastActionSummary', 'lastClash', 'updatedAt'
               ])
             )
             || (

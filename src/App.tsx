@@ -45,7 +45,7 @@ import {
   formatKdRatio,
   getCharmSpec,
   getFinalKoSpec,
-  isFirebaseAdminUser,
+  hasSupremeAdminAccess,
   MatchHistoryEntry,
   NameStyleId,
   PlayerProfile,
@@ -151,7 +151,6 @@ function ApexDiceApp() {
   const [onlineOpen, setOnlineOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
-  const [adminGateUnlocked, setAdminGateUnlocked] = useState(false);
   const [offlineSandboxOpen, setOfflineSandboxOpen] = useState(false);
   const [offlineAdminCheats, setOfflineAdminCheats] = useState<OfflineAdminCheats>(
     DEFAULT_OFFLINE_ADMIN_CHEATS,
@@ -221,9 +220,13 @@ function ApexDiceApp() {
   const matchSessionIdRef = useRef<string>(`m_${Date.now().toString(36)}`);
   const recordedMatchIdRef = useRef<string>('');
 
-  const isAdmin = isFirebaseAdminUser(user);
-  const canUseOfflineAdmin =
-    isAdmin || profile?.role === 'admin' || adminGateUnlocked;
+  const isSupremeAdmin = hasSupremeAdminAccess(user, profile);
+
+  useEffect(() => {
+    if (!isSupremeAdmin && offlineSandboxOpen) {
+      setOfflineSandboxOpen(false);
+    }
+  }, [isSupremeAdmin, offlineSandboxOpen]);
 
   useEffect(() => {
     document.body.dataset.state = screen;
@@ -565,7 +568,7 @@ function ApexDiceApp() {
         gameStateRef.current = next;
         setGameState(next);
 
-        const clashKey = `${next.roundNumber}-${next.turnNumber}`;
+        const clashKey = `${next.roundNumber}-${next.turnNumber}-${next.lastClash?.finalKoId ?? ''}-${(next.lastClash?.summary ?? '').slice(0, 64)}`;
         const shouldAnimateClash = Boolean(
           next.lastClash &&
             (next.phase === 'clash_result' || next.phase === 'round_over' || next.phase === 'match_over') &&
@@ -579,6 +582,7 @@ function ApexDiceApp() {
             clash: next.lastClash,
             isKoBlow: next.phase === 'round_over' || next.phase === 'match_over',
             isMatchOver: next.phase === 'match_over',
+            immediateFinalKo: next.lastClash.summary.startsWith('ADMIN FINAL KO:'),
           };
           activeClashOverlayRef.current = nextOverlay;
           setActiveClashOverlay(nextOverlay);
@@ -1031,13 +1035,13 @@ function ApexDiceApp() {
       if (gameState.mode === 'online' && myOnlineSeat !== seat) return;
 
       const forcedFace =
-        canUseOfflineAdmin
+        isSupremeAdmin
           ? seat === 'p1'
             ? offlineAdminCheats.forcedRollP1
             : offlineAdminCheats.forcedRollP2
           : null;
       let next = rollPlayerClashDice(gameState, seat, buildForcedDiceRng(forcedFace));
-      if (canUseOfflineAdmin && next.lastClash) {
+      if (isSupremeAdmin && next.lastClash) {
         next = applyOfflineAdminCombatCheats(gameState, next, offlineAdminCheats);
       }
       const clashKey = `${next.roundNumber}-${next.turnNumber}`;
@@ -1087,12 +1091,12 @@ function ApexDiceApp() {
       }
       commitState(next, deferGameOver);
     },
-    [activeFinalKoSpec?.id, canUseOfflineAdmin, commitState, gameState, myOnlineSeat, offlineAdminCheats, screen],
+    [activeFinalKoSpec?.id, commitState, gameState, isSupremeAdmin, myOnlineSeat, offlineAdminCheats, screen],
   );
 
   const handleAdminTriggerFinalKo = useCallback(
     (killerSeat: SeatId, koId: FinalKoId) => {
-      if (!canUseOfflineAdmin) return;
+      if (!isSupremeAdmin) return;
       const built = adminBuildInstantFinisherState(gameState, killerSeat, koId);
       if (!built) return;
       const clashKey = `admin_ko_${Date.now().toString(36)}`;
@@ -1108,7 +1112,7 @@ function ApexDiceApp() {
       setActiveClashOverlay(nextOverlay);
       commitState(built.nextState, true);
     },
-    [canUseOfflineAdmin, commitState, gameState],
+    [commitState, gameState, isSupremeAdmin],
   );
 
   const handleLockReady = useCallback(
@@ -1433,7 +1437,7 @@ function ApexDiceApp() {
                   onToggleDeafen={handleToggleDeafen}
                 />
               )}
-              {(gameState.mode !== 'online' || canUseOfflineAdmin) && (
+              {isSupremeAdmin && (
                 <button
                   type="button"
                   data-testid="hud-offline-admin-btn"
@@ -1970,7 +1974,7 @@ function ApexDiceApp() {
         isBanned={Boolean(profile?.isBanned)}
         banReason={profile?.banReason}
         maintenanceMode={globalConfig.maintenanceMode}
-        isAdmin={isAdmin}
+        isAdmin={isSupremeAdmin}
         onClose={() => setOnlineOpen(false)}
         onSignIn={async () => {
           await handleUpgradeGuestToGoogle();
@@ -2004,11 +2008,19 @@ function ApexDiceApp() {
             seat === 'p1' ? (profile?.role ?? null) : null,
             seat === 'p1' ? (activeFinalKoSpec?.id ?? null) : null,
           );
-          if (seat === 'p2' && activeFinalKoSpec?.id) {
-            initialOnline.activeFinalKos = {
-              p1: initialOnline.activeFinalKos?.p1 ?? null,
-              p2: activeFinalKoSpec.id,
-            };
+          if (seat === 'p2') {
+            if (activeCharmSpec?.id) {
+              initialOnline.activeCharms = {
+                p1: initialOnline.activeCharms?.p1 ?? null,
+                p2: activeCharmSpec.id,
+              };
+            }
+            if (activeFinalKoSpec?.id) {
+              initialOnline.activeFinalKos = {
+                p1: initialOnline.activeFinalKos?.p1 ?? null,
+                p2: activeFinalKoSpec.id,
+              };
+            }
           }
           gameStateRef.current = initialOnline;
           setGameState(initialOnline);
@@ -2033,12 +2045,14 @@ function ApexDiceApp() {
       />
 
       <OfflineAdminSandboxModal
-        open={offlineSandboxOpen}
+        open={offlineSandboxOpen && isSupremeAdmin}
+        canAccess={isSupremeAdmin}
         defaultSeat={myOnlineSeat ?? 'p1'}
         gameState={gameState}
         cheats={offlineAdminCheats}
         onClose={() => setOfflineSandboxOpen(false)}
         onUpdateState={(next) => {
+          if (!isSupremeAdmin) return;
           commitState(next);
         }}
         onUpdateCheats={setOfflineAdminCheats}
@@ -2049,6 +2063,7 @@ function ApexDiceApp() {
       <AdminPanelModal
         open={adminOpen}
         user={user}
+        isSupremeAdmin={isSupremeAdmin}
         authBusy={authBusy}
         authError={authError}
         globalConfig={globalConfig}
@@ -2056,7 +2071,6 @@ function ApexDiceApp() {
         onAdminGoogleSignIn={() => handleGoogleLogin().catch(() => {})}
         onSignOut={handleSignOut}
         onDismissAuthError={() => setAuthError('')}
-        onGateUnlockedChange={setAdminGateUnlocked}
         onGlobalConfigUpdated={(cfg) => {
           setGlobalConfig(cfg);
           setMatchConfig((prev) => ({

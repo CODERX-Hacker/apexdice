@@ -270,6 +270,24 @@ export function isFirebaseAdminUser(user?: {
   return false;
 }
 
+/**
+ * Strictly grants Supreme Admin privileges ONLY to accounts holding the `admin` role
+ * or authenticated with the owner's verified Firebase admin email.
+ * Common players (`player`, `kid`, `vip`, `moderator`, `operator`, and unauthenticated guests)
+ * are strictly denied admin access everywhere (offline and online).
+ */
+export function hasSupremeAdminAccess(
+  user?: {
+    email?: string | null;
+    emailVerified?: boolean;
+    isAnonymous?: boolean;
+    providerData?: Array<{ providerId?: string | null; email?: string | null }>;
+  } | null,
+  profile?: Pick<PlayerProfile, 'role'> | null,
+): boolean {
+  return Boolean(isFirebaseAdminUser(user) || profile?.role === 'admin');
+}
+
 export interface CharmSpec {
   id: string;
   name: string;
@@ -363,6 +381,110 @@ export const CHARM_CATALOG: CharmSpec[] = [
     healPowerBonus: 0,
     milestoneCheck: (p) => p.rating >= 1600 || p.bestWinStreak >= 5,
   },
+  {
+    id: 'copper_pendulum',
+    name: 'Copper Pendulum',
+    shortPerk: '+25% Shop Tier Luck',
+    description: 'Balances coin toss momentum to tilt the Triangular Die Shop slightly toward Tier 3–4 moves.',
+    unlockHint: 'Win 2 Coin Tosses or Charm Drop',
+    tierLuckBoost: 0.25,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 0,
+    shieldPowerBonus: 0,
+    healPowerBonus: 0,
+    milestoneCheck: (p) => p.coinTossWins >= 2,
+  },
+  {
+    id: 'duelist_band',
+    name: 'Duelist Band',
+    shortPerk: '+1 Sword Power',
+    description: 'Stitches a weighted silk grip around your weapon wrist for +1 Sword roll power.',
+    unlockHint: 'Win 5 Clashes or Charm Drop',
+    tierLuckBoost: 0,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 1,
+    shieldPowerBonus: 0,
+    healPowerBonus: 0,
+    milestoneCheck: (p) => p.clashesWon >= 5,
+  },
+  {
+    id: 'parry_buckle',
+    name: 'Parry Buckle',
+    shortPerk: '+1 Shield Power',
+    description: 'Reinforces your guard brace for +1 roll power on Block and Heal defensive turns.',
+    unlockHint: 'Parry 5 Clashes or Charm Drop',
+    tierLuckBoost: 0,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 0,
+    shieldPowerBonus: 1,
+    healPowerBonus: 0,
+    milestoneCheck: (p) => p.clashesParried >= 5,
+  },
+  {
+    id: 'tactician_lens',
+    name: 'Tactician Lens',
+    shortPerk: '+40% Shop Tier Luck',
+    description: 'Reads high-tier trajectories in the Triangular Shop for +40% Tier 3–4 spin odds.',
+    unlockHint: 'Roll 10+ in a Clash or Charm Drop',
+    tierLuckBoost: 0.4,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 0,
+    shieldPowerBonus: 0,
+    healPowerBonus: 0,
+    milestoneCheck: (p) => p.biggestRoll >= 10,
+  },
+  {
+    id: 'vital_herbs',
+    name: 'Vital Herbs',
+    shortPerk: '+1 Clean-Block Heal',
+    description: 'Infuses defensive tonics with +1 bonus HP on qualifying Clean Blocks (capped below max HP).',
+    unlockHint: 'Play 5 Matches or Charm Drop',
+    tierLuckBoost: 0,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 0,
+    shieldPowerBonus: 0,
+    healPowerBonus: 1,
+    milestoneCheck: (p) => p.matchesPlayed >= 5,
+  },
+  {
+    id: 'bastion_crest',
+    name: 'Bastion Crest',
+    shortPerk: '+2 Shield Power',
+    description: 'Forged bulwark insignia granting +2 roll power whenever guarding with Shield or Potion.',
+    unlockHint: 'Block 100+ Damage or Charm Drop',
+    tierLuckBoost: 0,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 0,
+    shieldPowerBonus: 2,
+    healPowerBonus: 0,
+    milestoneCheck: (p) => p.totalDamageBlocked >= 100,
+  },
+  {
+    id: 'obsidian_edge',
+    name: 'Obsidian Edge',
+    shortPerk: '+2 Sword Power',
+    description: 'Razor volcanic shard adding +2 roll power to every Sword Attack roll.',
+    unlockHint: 'Reach 25 Career KOs or Charm Drop',
+    tierLuckBoost: 0,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 2,
+    shieldPowerBonus: 0,
+    healPowerBonus: 0,
+    milestoneCheck: (p) => p.kills >= 25,
+  },
+  {
+    id: 'grand_prism',
+    name: 'Grand Prism',
+    shortPerk: '+50% Luck · +1 Shield · +1 Heal',
+    description: 'Masterwork crystal prism uniting Shop Tier Luck with defensive ward and recovery.',
+    unlockHint: 'Win 30 Clashes or 3-Win Streak',
+    tierLuckBoost: 0.5,
+    bonusStartingCredits: 0,
+    swordPowerBonus: 0,
+    shieldPowerBonus: 1,
+    healPowerBonus: 1,
+    milestoneCheck: (p) => p.clashesWon >= 30 || p.bestWinStreak >= 3,
+  },
 ];
 
 export function getCharmSpec(charmId?: string | null): CharmSpec | null {
@@ -375,11 +497,34 @@ export type FinalKoId =
   | 'icebreaker'
   | 'the_nuke'
   | 'hollow_purple'
+  | 'frag_out'
+  | 'black_flash'
+  | 'crimson_chain'
+  | 'orbital_laser'
+  | 'soul_reaper'
+  | 'magma_eruption'
+  | 'gravity_crush'
+  | 'gatling_barrage'
   | 'meteor_sunder'
   | 'phantom_blitz'
   | 'solar_guillotine'
   | 'void_tempest'
-  | 'thunder_sovereign';
+  | 'thunder_sovereign'
+  | 'domain_collapse'
+  | 'railgun_coin'
+  | 'time_stop'
+  | 'dragon_fang'
+  | 'mirror_dimension'
+  | 'black_hole'
+  | 'judgement_cut'
+  | 'hellfire_slam';
+
+export interface FinalKoMilestoneProgress {
+  current: number;
+  target: number;
+  unitLabel: string;
+  pct: number;
+}
 
 export interface FinalKoSpec {
   id: FinalKoId;
@@ -389,6 +534,25 @@ export interface FinalKoSpec {
   description: string;
   unlockHint: string;
   milestoneCheck: (p: PlayerProfile) => boolean;
+  milestoneProgress?: (p: PlayerProfile) => FinalKoMilestoneProgress;
+}
+
+function makeProgress(current: number, target: number, unitLabel: string): FinalKoMilestoneProgress {
+  const safeTarget = Math.max(1, target);
+  const clamped = Math.max(0, Math.min(safeTarget, Math.round(current)));
+  return {
+    current: clamped,
+    target: safeTarget,
+    unitLabel,
+    pct: Math.min(100, Math.round((clamped / safeTarget) * 100)),
+  };
+}
+
+function bestOfTwoProgress(
+  a: FinalKoMilestoneProgress,
+  b: FinalKoMilestoneProgress,
+): FinalKoMilestoneProgress {
+  return b.pct > a.pct ? b : a;
 }
 
 export const FINAL_KO_CATALOG: FinalKoSpec[] = [
@@ -401,6 +565,11 @@ export const FINAL_KO_CATALOG: FinalKoSpec[] = [
       'Desaturates into a monochrome ash wasteland, cycles an anti-materiel sniper bolt, snaps into a first-person scope lock, and fires a crimson-splatter supersonic shot.',
     unlockHint: 'Play 1 clash or match',
     milestoneCheck: (p) => p.clashesPlayed >= 1 || p.matchesPlayed >= 1 || p.matchesWon >= 1,
+    milestoneProgress: (p) =>
+      bestOfTwoProgress(
+        makeProgress(p.clashesPlayed, 1, 'Clashes'),
+        makeProgress(p.matchesPlayed, 1, 'Matches'),
+      ),
   },
   {
     id: 'icebreaker',
@@ -411,6 +580,7 @@ export const FINAL_KO_CATALOG: FinalKoSpec[] = [
       'Creeps blizzard frost across the floor, hurls a spinning blue chakra kunai that encases the opponent in solid ice, then sprints in to shatter them into frozen shards.',
     unlockHint: 'Win 1 match',
     milestoneCheck: (p) => p.matchesWon >= 1,
+    milestoneProgress: (p) => makeProgress(p.matchesWon, 1, 'Wins'),
   },
   {
     id: 'the_nuke',
@@ -421,6 +591,7 @@ export const FINAL_KO_CATALOG: FinalKoSpec[] = [
       'Flashes red sirens and a tactical radar lock, casually flips a detonator cover while a stealth bomber drops a warhead into a towering mushroom cloud.',
     unlockHint: 'Score 3 Career KOs',
     milestoneCheck: (p) => p.kills >= 3,
+    milestoneProgress: (p) => makeProgress(p.kills, 3, 'KOs'),
   },
   {
     id: 'hollow_purple',
@@ -431,6 +602,103 @@ export const FINAL_KO_CATALOG: FinalKoSpec[] = [
       'Fractures reality into a crackling void, merges levitating Blue and Red spheres into a warped singularity, and flicks an erasing inverted-color beam.',
     unlockHint: 'Deal 50+ Total Damage',
     milestoneCheck: (p) => p.totalDamageDealt >= 50,
+    milestoneProgress: (p) => makeProgress(p.totalDamageDealt, 50, 'DMG'),
+  },
+  {
+    id: 'frag_out',
+    name: 'Frag Out',
+    subtitle: 'Casual Demolition',
+    accentColor: '#F97316',
+    description:
+      "Pulls a pin with their teeth, casually underhand-tosses a live grenade at the opponent's feet, and turns their back to walk away in slow motion as a fiery shrapnel blast erupts behind them.",
+    unlockHint: 'Win 2 matches',
+    milestoneCheck: (p) => p.matchesWon >= 2,
+    milestoneProgress: (p) => makeProgress(p.matchesWon, 2, 'Wins'),
+  },
+  {
+    id: 'black_flash',
+    name: 'Black Flash',
+    subtitle: 'Spatial Distortion',
+    accentColor: '#DC2626',
+    description:
+      'Drops into a low martial arts stance as dark crimson-and-black lightning crackles around their fist, delivering a point-blank strike that warps space in an inverted monochrome impact frame.',
+    unlockHint: 'Hit a 12+ Roll or Win 15 Clashes',
+    milestoneCheck: (p) => p.biggestRoll >= 12 || p.clashesWon >= 15,
+    milestoneProgress: (p) =>
+      bestOfTwoProgress(
+        makeProgress(p.biggestRoll, 12, 'Best Roll'),
+        makeProgress(p.clashesWon, 15, 'Clashes Won'),
+      ),
+  },
+  {
+    id: 'crimson_chain',
+    name: 'Crimson Chain',
+    subtitle: 'Abyssal Hook',
+    accentColor: '#E11D48',
+    description:
+      "Slams a palm onto the floor to summon glowing crimson chains that snare the opponent's limbs, yanks them airborne, and spikes them down into a cracked crater.",
+    unlockHint: 'Score 5 Career KOs',
+    milestoneCheck: (p) => p.kills >= 5,
+    milestoneProgress: (p) => makeProgress(p.kills, 5, 'KOs'),
+  },
+  {
+    id: 'orbital_laser',
+    name: 'Orbital Laser',
+    subtitle: 'Satellite Purge',
+    accentColor: '#22D3EE',
+    description:
+      'Tosses a glowing targeting beacon that projects a vertical holographic grid over the opponent before a blinding cyan-white ion beam vaporizes the spot from orbit.',
+    unlockHint: 'Deal 100+ Total Damage',
+    milestoneCheck: (p) => p.totalDamageDealt >= 100,
+    milestoneProgress: (p) => makeProgress(p.totalDamageDealt, 100, 'DMG'),
+  },
+  {
+    id: 'soul_reaper',
+    name: 'Soul Reaper',
+    subtitle: 'Astral Severance',
+    accentColor: '#10B981',
+    description:
+      'Materializes a towering spectral scythe in a swirl of emerald mist, dashes past the opponent in a single silent blur, and snaps the blade shut as their spirit silhouette splits in two.',
+    unlockHint: 'Parry 8+ Clashes',
+    milestoneCheck: (p) => p.clashesParried >= 8,
+    milestoneProgress: (p) => makeProgress(p.clashesParried, 8, 'Parries'),
+  },
+  {
+    id: 'magma_eruption',
+    name: 'Magma Eruption',
+    subtitle: 'Tectonic Rupture',
+    accentColor: '#EA580C',
+    description:
+      'Stomps the ground to fracture the floor into glowing molten plates, launching the opponent upward on a geyser of liquid magma that cools into jagged obsidian spikes.',
+    unlockHint: 'Win 20 Clashes',
+    milestoneCheck: (p) => p.clashesWon >= 20,
+    milestoneProgress: (p) => makeProgress(p.clashesWon, 20, 'Clashes Won'),
+  },
+  {
+    id: 'gravity_crush',
+    name: 'Gravity Crush',
+    subtitle: 'Singularity Drop',
+    accentColor: '#9333EA',
+    description:
+      'Raises one open palm to reverse local gravity—lifting debris and the helpless opponent into the air—before clenching a fist to slam everything down under crushing purple G-force waves.',
+    unlockHint: 'Block 60+ Total Damage',
+    milestoneCheck: (p) => p.totalDamageBlocked >= 60,
+    milestoneProgress: (p) => makeProgress(p.totalDamageBlocked, 60, 'Blocked'),
+  },
+  {
+    id: 'gatling_barrage',
+    name: 'Gatling Barrage',
+    subtitle: 'Lead Storm',
+    accentColor: '#F59E0B',
+    description:
+      'Summons a floating halo of six spectral rotary cannons behind their back that spin up with orange muzzle flashes, unleashing a relentless hail of tracers that ends in a massive concussive blast.',
+    unlockHint: 'Score 15 KOs or 4-Win Streak',
+    milestoneCheck: (p) => p.kills >= 15 || p.bestWinStreak >= 4,
+    milestoneProgress: (p) =>
+      bestOfTwoProgress(
+        makeProgress(p.kills, 15, 'KOs'),
+        makeProgress(p.bestWinStreak, 4, 'Win Streak'),
+      ),
   },
   {
     id: 'meteor_sunder',
@@ -441,6 +709,7 @@ export const FINAL_KO_CATALOG: FinalKoSpec[] = [
       'Coiled crouch launch skyward into an inverted impact-frame slam, jagged red dome shockwave, and ground fissures.',
     unlockHint: 'Win 1 match',
     milestoneCheck: (p) => p.matchesWon >= 1,
+    milestoneProgress: (p) => makeProgress(p.matchesWon, 1, 'Wins'),
   },
   {
     id: 'phantom_blitz',
@@ -451,6 +720,7 @@ export const FINAL_KO_CATALOG: FinalKoSpec[] = [
       'Blinks through 3 angular zig-zag shadow afterimages with violet speed lines into a shattering X-cross twin slash.',
     unlockHint: 'Win 3 matches',
     milestoneCheck: (p) => p.matchesWon >= 3,
+    milestoneProgress: (p) => makeProgress(p.matchesWon, 3, 'Wins'),
   },
   {
     id: 'solar_guillotine',
@@ -461,6 +731,7 @@ export const FINAL_KO_CATALOG: FinalKoSpec[] = [
       'Condenses light motes into an oversized golden greatsword construct and cleaves a glowing plasma rift across the skyline.',
     unlockHint: 'Reach 10 Career KOs',
     milestoneCheck: (p) => p.kills >= 10,
+    milestoneProgress: (p) => makeProgress(p.kills, 10, 'KOs'),
   },
   {
     id: 'void_tempest',
@@ -471,6 +742,7 @@ export const FINAL_KO_CATALOG: FinalKoSpec[] = [
       'Draws pebbles inward, erupts into a tilted violet-indigo vortex spin, and shatters twin concentric crystalline rings.',
     unlockHint: 'Deal 150+ Total Damage',
     milestoneCheck: (p) => p.totalDamageDealt >= 150,
+    milestoneProgress: (p) => makeProgress(p.totalDamageDealt, 150, 'DMG'),
   },
   {
     id: 'thunder_sovereign',
@@ -481,8 +753,136 @@ export const FINAL_KO_CATALOG: FinalKoSpec[] = [
       'Calls storm clouds and crackling voltaic pillars before a blinding lightning-arc dash and orbital thunderbolt crater.',
     unlockHint: 'Reach 1500 MMR or 5-Win Streak',
     milestoneCheck: (p) => p.rating >= 1500 || p.bestWinStreak >= 5,
+    milestoneProgress: (p) =>
+      bestOfTwoProgress(
+        makeProgress(p.rating, 1500, 'MMR'),
+        makeProgress(p.bestWinStreak, 5, 'Win Streak'),
+      ),
+  },
+  {
+    id: 'domain_collapse',
+    name: 'Domain Collapse',
+    subtitle: 'Malevolent Shrine',
+    accentColor: '#DC2626',
+    description:
+      'Forms a two-handed ritual seal that darkens the sky into blood-red ink, unleashing thousands of invisible slashing arcs that shred the arena into dust.',
+    unlockHint: 'Score 20 KOs or Reach 1650 MMR',
+    milestoneCheck: (p) => p.kills >= 20 || p.rating >= 1650,
+    milestoneProgress: (p) =>
+      bestOfTwoProgress(
+        makeProgress(p.kills, 20, 'KOs'),
+        makeProgress(p.rating, 1650, 'MMR'),
+      ),
+  },
+  {
+    id: 'railgun_coin',
+    name: 'Railgun Coin',
+    subtitle: 'Hyper-Velocity Flick',
+    accentColor: '#F97316',
+    description:
+      'Flips a glowing copper coin into the air, lines up an electromagnetic finger-gun stance, and fires a blinding orange-blue plasma beam straight through the coin into the opponent.',
+    unlockHint: 'Win 3 Coin Tosses or Roll 14+',
+    milestoneCheck: (p) => p.coinTossWins >= 3 || p.biggestRoll >= 14,
+    milestoneProgress: (p) =>
+      bestOfTwoProgress(
+        makeProgress(p.coinTossWins, 3, 'Coin Tosses'),
+        makeProgress(p.biggestRoll, 14, 'Best Roll'),
+      ),
+  },
+  {
+    id: 'time_stop',
+    name: 'Time Stop',
+    subtitle: 'Crimson Knife Barrage',
+    accentColor: '#E11D48',
+    description:
+      'Snaps their fingers to invert the screen colors and freeze time, surrounds the helpless opponent with floating throwing knives, and resumes time for a simultaneous puncture.',
+    unlockHint: 'Parry 12 Clashes or 4-Win Streak',
+    milestoneCheck: (p) => p.clashesParried >= 12 || p.bestWinStreak >= 4,
+    milestoneProgress: (p) =>
+      bestOfTwoProgress(
+        makeProgress(p.clashesParried, 12, 'Parries'),
+        makeProgress(p.bestWinStreak, 4, 'Win Streak'),
+      ),
+  },
+  {
+    id: 'dragon_fang',
+    name: 'Dragon Fang',
+    subtitle: 'Martial Ascension',
+    accentColor: '#10B981',
+    description:
+      'Coils into a low kung-fu stance that ignites a roaring jade-and-gold spirit dragon around their body, launching an uppercut that carries the opponent straight into the clouds.',
+    unlockHint: 'Win 25 Clashes or 5 Matches',
+    milestoneCheck: (p) => p.clashesWon >= 25 || p.matchesWon >= 5,
+    milestoneProgress: (p) =>
+      bestOfTwoProgress(
+        makeProgress(p.clashesWon, 25, 'Clashes Won'),
+        makeProgress(p.matchesWon, 5, 'Wins'),
+      ),
+  },
+  {
+    id: 'mirror_dimension',
+    name: 'Mirror Dimension',
+    subtitle: 'Glass Shatter',
+    accentColor: '#06B6D4',
+    description:
+      'Strikes the air to trap the opponent inside a floating octagonal prism of glowing mirror shards, then crushes their fist to collapse the glass inward.',
+    unlockHint: 'Block 90+ Total Damage',
+    milestoneCheck: (p) => p.totalDamageBlocked >= 90,
+    milestoneProgress: (p) => makeProgress(p.totalDamageBlocked, 90, 'Blocked'),
+  },
+  {
+    id: 'black_hole',
+    name: 'Black Hole',
+    subtitle: 'Event Horizon',
+    accentColor: '#7C3AED',
+    description:
+      'Slams a condensing orb of pitch-black gravity onto the floor that warps light inward, dragging the opponent into a crushing implosion before detonating in a white supernova.',
+    unlockHint: 'Deal 250+ Total Damage',
+    milestoneCheck: (p) => p.totalDamageDealt >= 250,
+    milestoneProgress: (p) => makeProgress(p.totalDamageDealt, 250, 'DMG'),
+  },
+  {
+    id: 'judgement_cut',
+    name: 'Judgement Cut',
+    subtitle: 'Sheathed Symphony',
+    accentColor: '#38BDF8',
+    description:
+      'Draws their katana a single inch and snaps it shut, freezing the screen as a sphere of razor-thin blue slash lines dices the air around the opponent before shattering reality.',
+    unlockHint: 'Reach 1700 MMR or 30 Career KOs',
+    milestoneCheck: (p) => p.rating >= 1700 || p.kills >= 30,
+    milestoneProgress: (p) =>
+      bestOfTwoProgress(
+        makeProgress(p.rating, 1700, 'MMR'),
+        makeProgress(p.kills, 30, 'KOs'),
+      ),
+  },
+  {
+    id: 'hellfire_slam',
+    name: 'Hellfire Slam',
+    subtitle: 'Infernal Pile-Driver',
+    accentColor: '#EA580C',
+    description:
+      'Grabs the opponent by the face, leaps straight into the upper atmosphere until friction ignites them in roaring flames, and slams them headfirst into a volcanic crater.',
+    unlockHint: 'Win 7 Matches or Deal 350+ Damage',
+    milestoneCheck: (p) => p.matchesWon >= 7 || p.totalDamageDealt >= 350,
+    milestoneProgress: (p) =>
+      bestOfTwoProgress(
+        makeProgress(p.matchesWon, 7, 'Wins'),
+        makeProgress(p.totalDamageDealt, 350, 'DMG'),
+      ),
   },
 ];
+
+export function getFinalKoMilestoneProgress(
+  ko: FinalKoSpec,
+  profile: PlayerProfile,
+): FinalKoMilestoneProgress {
+  if (ko.milestoneProgress) {
+    return ko.milestoneProgress(profile);
+  }
+  const done = ko.milestoneCheck(profile);
+  return { current: done ? 1 : 0, target: 1, unitLabel: 'Goal', pct: done ? 100 : 0 };
+}
 
 const LEGACY_FINAL_KO_ALIASES: Record<string, FinalKoId> = {
   twin_phantom_rush: 'phantom_blitz',
@@ -504,7 +904,7 @@ export function normalizeFinalKoList(ids?: unknown): FinalKoId[] {
     const norm = normalizeFinalKoId(item);
     if (norm) seen.add(norm);
   }
-  return Array.from(seen).slice(0, 20);
+  return Array.from(seen).slice(0, 32);
 }
 
 export function getFinalKoSpec(finalKoId?: string | null): FinalKoSpec | null {
@@ -952,7 +1352,7 @@ export function evaluateUnlockedCharms(
 ): string[] {
   const existing = new Set(profile.unlockedCharms ?? []);
   if (options.charmsEnabled === false) {
-    return Array.from(existing).slice(0, 12);
+    return Array.from(existing).slice(0, 24);
   }
 
   for (const charm of CHARM_CATALOG) {
@@ -974,7 +1374,7 @@ export function evaluateUnlockedCharms(
     }
   }
 
-  return Array.from(existing).slice(0, 12);
+  return Array.from(existing).slice(0, 24);
 }
 
 export function evaluateUnlockedFinalKos(profile: PlayerProfile): string[] {
@@ -984,7 +1384,7 @@ export function evaluateUnlockedFinalKos(profile: PlayerProfile): string[] {
       existing.add(ko.id);
     }
   }
-  return Array.from(existing).slice(0, 20);
+  return Array.from(existing).slice(0, 32);
 }
 
 export interface MilestoneSpec {

@@ -195,6 +195,214 @@ export function resolveFinisherCameraShot(
     };
   }
 
+  if (koId === 'frag_out') {
+    if (ap < 0.3) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.3, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.6) {
+      return {
+        shot: 'low_angle_track',
+        shotProgress: (ap - 0.3) / 0.3,
+        isHitStop: false,
+        actionProgress: ap,
+        letterbox,
+      };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.6) / 0.4, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'black_flash') {
+    if (ap < 0.32) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.32, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.52) {
+      return {
+        shot: 'low_angle_track',
+        shotProgress: (ap - 0.32) / 0.2,
+        isHitStop: false,
+        actionProgress: ap,
+        letterbox,
+      };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.52) / 0.48, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'crimson_chain') {
+    if (ap < 0.34) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.34, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.62) {
+      return {
+        shot: 'midair_merge',
+        shotProgress: (ap - 0.34) / 0.28,
+        isHitStop: false,
+        actionProgress: ap,
+        letterbox,
+      };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.62) / 0.38, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'orbital_laser') {
+    if (ap < 0.28) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.28, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.6) {
+      return {
+        shot: 'defender_fpv',
+        shotProgress: (ap - 0.28) / 0.32,
+        isHitStop: false,
+        actionProgress: ap,
+        letterbox,
+      };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.6) / 0.4, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'soul_reaper') {
+    if (ap < 0.34) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.34, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.56) {
+      return {
+        shot: 'low_angle_track',
+        shotProgress: (ap - 0.34) / 0.22,
+        isHitStop: false,
+        actionProgress: ap,
+        letterbox,
+      };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.56) / 0.44, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'magma_eruption') {
+    if (ap < 0.28) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.28, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.58) {
+      return {
+        shot: 'low_angle_track',
+        shotProgress: (ap - 0.28) / 0.3,
+        isHitStop: false,
+        actionProgress: ap,
+        letterbox,
+      };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.58) / 0.42, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'gravity_crush') {
+    if (ap < 0.3) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.3, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.62) {
+      return {
+        shot: 'midair_merge',
+        shotProgress: (ap - 0.3) / 0.32,
+        isHitStop: false,
+        actionProgress: ap,
+        letterbox,
+      };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.62) / 0.38, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'gatling_barrage') {
+    if (ap < 0.28) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.28, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.66) {
+      return {
+        shot: 'low_angle_track',
+        shotProgress: (ap - 0.28) / 0.38,
+        isHitStop: false,
+        actionProgress: ap,
+        letterbox,
+      };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.66) / 0.34, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'domain_collapse') {
+    if (ap < 0.3) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.3, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.62) {
+      return { shot: 'low_angle_track', shotProgress: (ap - 0.3) / 0.32, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.62) / 0.38, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'railgun_coin') {
+    if (ap < 0.32) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.32, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.62) {
+      return { shot: 'defender_fpv', shotProgress: (ap - 0.32) / 0.3, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.62) / 0.38, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'time_stop') {
+    if (ap < 0.3) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.3, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.65) {
+      return { shot: 'low_angle_track', shotProgress: (ap - 0.3) / 0.35, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.65) / 0.35, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'dragon_fang') {
+    if (ap < 0.3) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.3, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.62) {
+      return { shot: 'midair_merge', shotProgress: (ap - 0.3) / 0.32, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.62) / 0.38, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'mirror_dimension') {
+    if (ap < 0.3) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.3, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.62) {
+      return { shot: 'defender_fpv', shotProgress: (ap - 0.3) / 0.32, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.62) / 0.38, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'black_hole') {
+    if (ap < 0.3) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.3, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.65) {
+      return { shot: 'low_angle_track', shotProgress: (ap - 0.3) / 0.35, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.65) / 0.35, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'judgement_cut') {
+    if (ap < 0.3) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.3, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.64) {
+      return { shot: 'low_angle_track', shotProgress: (ap - 0.3) / 0.34, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.64) / 0.36, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
+  if (koId === 'hellfire_slam') {
+    if (ap < 0.28) {
+      return { shot: 'attacker_ots', shotProgress: ap / 0.28, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    if (ap < 0.6) {
+      return { shot: 'sky_panic', shotProgress: (ap - 0.28) / 0.32, isHitStop: false, actionProgress: ap, letterbox };
+    }
+    return { shot: 'climax_wide', shotProgress: (ap - 0.6) / 0.4, isHitStop: false, actionProgress: ap, letterbox };
+  }
+
   // Legacy 5 finishers still get hit-stop + Dual-POV cinematic framing
   return {
     shot: ap < 0.3 ? 'attacker_ots' : ap < 0.56 ? (viewerRole === 'defender' ? 'defender_fpv' : 'climax_wide') : 'climax_wide',

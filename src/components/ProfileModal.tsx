@@ -35,6 +35,7 @@ import {
   getArenaRankFromRating,
   getCareerMilestones,
   getCharmSpec,
+  getFinalKoMilestoneProgress,
   getFinalKoSpec,
   getNameStyleSpec,
   getRoleSpec,
@@ -904,20 +905,21 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     </div>
                   </div>
 
-                  {/* FINAL KO FINISHES (5 Milestone Animations with Try & Equip) */}
+                  {/* FINAL KO FINISHES (17 Milestone Animations with Try, Milestone Progress & Equip) */}
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="font-display text-sm font-bold text-slate-900">
                         Final KO Finishes ({isRoleAdmin ? FINAL_KO_CATALOG.length : (profile.unlockedFinalKos?.length ?? 0)}/{FINAL_KO_CATALOG.length})
                       </h3>
                       <span className="text-[11px] text-slate-500">
-                        Plays on your match-winning KO blow · Try any finisher
+                        Complete milestones to unlock · Try any finisher
                       </span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {FINAL_KO_CATALOG.map((ko) => {
                         const unlocked = isRoleAdmin || (profile.unlockedFinalKos ?? []).includes(ko.id);
                         const equipped = profile.equippedFinalKoId === ko.id;
+                        const progress = getFinalKoMilestoneProgress(ko, profile);
                         return (
                           <div
                             key={ko.id}
@@ -946,9 +948,24 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                               <div className="text-xs text-slate-600 mt-1 leading-relaxed">
                                 {ko.description}
                               </div>
-                              {!unlocked && (
-                                <div className="text-[11px] font-mono text-slate-500 mt-1">
-                                  Unlock: {ko.unlockHint}
+                              {!unlocked ? (
+                                <div className="mt-2 space-y-1">
+                                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-600">
+                                    <span className="min-w-0 leading-snug">Milestone: {ko.unlockHint}</span>
+                                    <span className="tabular-nums font-bold text-slate-700 whitespace-nowrap shrink-0">
+                                      {progress.current}/{progress.target} {progress.unitLabel}
+                                    </span>
+                                  </div>
+                                  <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                                    <div
+                                      className="h-full bg-amber-500 transition-all"
+                                      style={{ width: `${progress.pct}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="mt-1.5 text-[11px] font-mono text-emerald-700">
+                                  Milestone Completed · {ko.unlockHint}
                                 </div>
                               )}
                             </div>

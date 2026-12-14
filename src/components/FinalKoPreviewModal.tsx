@@ -3,6 +3,7 @@ import { Check, Eye, RotateCcw, Sparkles, Volume2, VolumeX, X } from 'lucide-rea
 import { FinisherViewerRole } from '../game/cinematicFinishers';
 import { FINAL_KO_DURATION_MS, renderFinalKoScene } from '../game/finalKoRenderer';
 import { FinalKoId, getFinalKoSpec } from '../game/profileStats';
+import { isPack3SignatureFinisher } from '../game/signatureFinishersPack3';
 import { soundFx } from '../utils/sound';
 
 interface FinalKoPreviewModalProps {
@@ -60,6 +61,8 @@ export const FinalKoPreviewModal: React.FC<FinalKoPreviewModalProps> = ({
           else if (koId === 'icebreaker') soundFx.playCryoEffect(false);
           else if (koId === 'the_nuke') soundFx.playNukeEffect(false);
           else if (koId === 'hollow_purple') soundFx.playHollowPurpleEffect(false);
+          else if (isPack3SignatureFinisher(koId)) soundFx.playPack3FinisherEffect(koId, false);
+          else soundFx.playPack2FinisherEffect(koId, false);
         }
         if (!sfxFlags.impact && progress >= 0.62) {
           sfxFlags.impact = true;
@@ -67,7 +70,8 @@ export const FinalKoPreviewModal: React.FC<FinalKoPreviewModalProps> = ({
           else if (koId === 'icebreaker') soundFx.playCryoEffect(true);
           else if (koId === 'the_nuke') soundFx.playNukeEffect(true);
           else if (koId === 'hollow_purple') soundFx.playHollowPurpleEffect(true);
-          else soundFx.playHit(true);
+          else if (isPack3SignatureFinisher(koId)) soundFx.playPack3FinisherEffect(koId, true);
+          else soundFx.playPack2FinisherEffect(koId, true);
         }
       }
 

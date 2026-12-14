@@ -1,14 +1,10 @@
 import {
-  createUserWithEmailAndPassword,
   getRedirectResult,
   linkWithPopup,
   linkWithRedirect,
-  signInAnonymously,
-  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
-  updateProfile,
   User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -169,7 +165,7 @@ function readLocalProfile(): PlayerProfile | null {
       displayName: sanitizeDisplayName(parsed.displayName ?? '', base.displayName),
       titleTag: sanitizeDisplayName(parsed.titleTag ?? '', base.titleTag),
       unlockedBadges: Array.isArray(parsed.unlockedBadges) ? parsed.unlockedBadges.slice(0, 20) : [],
-      unlockedCharms: Array.isArray(parsed.unlockedCharms) ? parsed.unlockedCharms.slice(0, 12) : [],
+      unlockedCharms: Array.isArray(parsed.unlockedCharms) ? parsed.unlockedCharms.slice(0, 24) : [],
       equippedCharmId:
         typeof parsed.equippedCharmId === 'string' && getCharmSpec(parsed.equippedCharmId)
           ? parsed.equippedCharmId
@@ -276,7 +272,7 @@ function toFirestoreProfileFields(p: PlayerProfile) {
     coinTossTotal: Math.max(0, Math.min(100000, Math.round(p.coinTossTotal))),
     favoriteSkill: (p.favoriteSkill || '0.0').slice(0, 10),
     unlockedBadges: p.unlockedBadges.slice(0, 20),
-    unlockedCharms: (p.unlockedCharms ?? []).slice(0, 12),
+    unlockedCharms: (p.unlockedCharms ?? []).slice(0, 24),
     equippedCharmId: getCharmSpec(p.equippedCharmId)?.id ?? null,
     unlockedFinalKos: normalizeFinalKoList(p.unlockedFinalKos),
     equippedFinalKoId: normalizeFinalKoId(p.equippedFinalKoId),
@@ -320,7 +316,7 @@ function docToProfile(raw: Record<string, unknown>, fallbackUid: string): Player
     coinTossTotal: Number(raw.coinTossTotal ?? 0),
     favoriteSkill: String(raw.favoriteSkill ?? '0.0'),
     unlockedBadges: Array.isArray(raw.unlockedBadges) ? (raw.unlockedBadges as string[]) : [],
-    unlockedCharms: Array.isArray(raw.unlockedCharms) ? (raw.unlockedCharms as string[]).slice(0, 12) : [],
+    unlockedCharms: Array.isArray(raw.unlockedCharms) ? (raw.unlockedCharms as string[]).slice(0, 24) : [],
     equippedCharmId:
       typeof raw.equippedCharmId === 'string' && getCharmSpec(raw.equippedCharmId)
         ? raw.equippedCharmId
@@ -554,35 +550,7 @@ export async function registerGuestWithPassword(
     );
   }
 
-  // Try Firebase Email/Password Auth first if enabled in Firebase Console
-  try {
-    const cred = await createUserWithEmailAndPassword(auth, norm.syntheticEmail, password);
-    await updateProfile(cred.user, { displayName: norm.username }).catch(() => {});
-    saveActiveGuestSession(null);
-    setLocalGuestSessionFlag(false);
-    const loaded = await loadOrCreateCloudProfile(cred.user, {
-      ...(seedFromLocal ?? createDefaultProfile({ uid: cred.user.uid, displayName: norm.username, accountType: 'guest' })),
-      displayName: norm.username,
-      accountType: 'guest',
-    });
-    return { profile: loaded, guestSession: null, mode: 'firebase_password' };
-  } catch (err) {
-    const code = (err as { code?: string })?.code ?? '';
-    if (code === 'auth/email-already-in-use') {
-      throw new Error(
-        `Guest username "${norm.username}" already exists. Switch to Sign In or choose another username.`,
-      );
-    }
-    if (
-      code !== 'auth/operation-not-allowed' &&
-      code !== 'auth/admin-restricted-operation' &&
-      code !== 'auth/unauthorized-domain'
-    ) {
-      throw err;
-    }
-  }
-
-  // Fallback: Create PBKDF2-protected Guest Account + Profile directly in Firebase Firestore
+  // Create PBKDF2-protected Guest Account + Profile directly in Firebase Firestore (avoids disabled Auth HTTP 400s)
   if (auth.currentUser) {
     await signOut(auth).catch(() => {});
   }
@@ -725,29 +693,9 @@ export async function loginGuestWithPassword(
     return { profile: fresh, guestSession: session, mode: 'firestore_guest' };
   }
 
-  // 2. Otherwise try Firebase Auth Email/Password
-  try {
-    const cred = await signInWithEmailAndPassword(auth, norm.syntheticEmail, password);
-    saveActiveGuestSession(null);
-    setLocalGuestSessionFlag(false);
-    const loaded = await loadOrCreateCloudProfile(cred.user);
-    return { profile: loaded, guestSession: null, mode: 'firebase_password' };
-  } catch (err) {
-    const code = (err as { code?: string })?.code ?? '';
-    if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
-      throw new Error(`Incorrect password or unknown guest username "${norm.username}".`);
-    }
-    if (
-      code === 'auth/user-not-found' ||
-      code === 'auth/operation-not-allowed' ||
-      code === 'auth/admin-restricted-operation'
-    ) {
-      throw new Error(
-        `Guest account "${norm.username}" was not found. Use "Create Guest" to register it.`,
-      );
-    }
-    throw err;
-  }
+  throw new Error(
+    `Guest account "${norm.username}" was not found. Use "Create Guest" to register it.`,
+  );
 }
 
 export interface GuestSignInResult {
@@ -772,27 +720,7 @@ export async function signInAsGuest(): Promise<GuestSignInResult> {
     }
   }
 
-  // 2. Try Firebase Anonymous Auth if enabled in Console
-  try {
-    const cloudGuest = await tryCloudAnonymousSync();
-    return {
-      mode: 'cloud_guest',
-      anonymousAuthDisabled: false,
-      profile: cloudGuest,
-      guestSession: null,
-    };
-  } catch (err) {
-    const code = (err as { code?: string })?.code ?? '';
-    if (
-      code !== 'auth/admin-restricted-operation' &&
-      code !== 'auth/operation-not-allowed' &&
-      code !== 'auth/unauthorized-domain'
-    ) {
-      throw err;
-    }
-  }
-
-  // 3. Auto-provision or resume a persistent Firebase Guest account in Firestore
+  // 2. Auto-provision or resume a persistent Firebase Guest account directly in Firestore (no anonymous Auth HTTP 400s)
   try {
     let savedCreds: { username: string; password: string } | null = null;
     try {
@@ -852,14 +780,8 @@ export async function signInAsGuest(): Promise<GuestSignInResult> {
 }
 
 export async function tryCloudAnonymousSync(): Promise<PlayerProfile> {
-  const cred = await signInAnonymously(auth);
-  saveActiveGuestSession(null);
-  setLocalGuestSessionFlag(false);
-  const localSeed = readLocalProfile();
-  return loadOrCreateCloudProfile(
-    cred.user,
-    localSeed && localSeed.matchesPlayed > 0 ? localSeed : null,
-  );
+  const res = await signInAsGuest();
+  return res.profile;
 }
 
 function isEmbeddedIframe(): boolean {
@@ -1064,7 +986,7 @@ export async function updateEquippedCharm(
   const validCharmId = canUseCharm ? charmId : null;
   const nextUnlocked =
     validCharmId && !currentUnlocked.includes(validCharmId)
-      ? [...currentUnlocked, validCharmId].slice(0, 12)
+      ? [...currentUnlocked, validCharmId].slice(0, 24)
       : currentUnlocked;
 
   const next: PlayerProfile = {
@@ -1124,7 +1046,7 @@ export async function updateEquippedFinalKo(
   const validKoId = canUseKo ? normalizedTarget : null;
   const nextUnlocked =
     validKoId && !currentUnlocked.includes(validKoId)
-      ? [...currentUnlocked, validKoId].slice(0, 12)
+      ? [...currentUnlocked, validKoId].slice(0, 32)
       : currentUnlocked;
 
   const next: PlayerProfile = {

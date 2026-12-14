@@ -9,6 +9,14 @@ import {
   renderNewSignatureFinisher,
   resolveFinisherCameraShot,
 } from './cinematicFinishers';
+import {
+  isPack2SignatureFinisher,
+  renderPack2SignatureFinisher,
+} from './signatureFinishersPack2';
+import {
+  isPack3SignatureFinisher,
+  renderPack3SignatureFinisher,
+} from './signatureFinishersPack3';
 
 export {
   CINEMATIC_FINAL_KO_DURATION_MS,
@@ -540,6 +548,50 @@ export function renderFinalKoScene(params: FinalKoRenderParams): void {
     } else if (camera.shotProgress < 0.08 && camera.shot !== 'climax_wide') {
       const cutFade = 1 - easeOutCubic(camera.shotProgress / 0.08);
       ctx.fillStyle = `rgba(9, 9, 11, ${cutFade * 0.55})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+  }
+  // Dispatch Pack 2 signature finishers (Frag Out, Black Flash, Crimson Chain, Orbital Laser, Soul Reaper, Magma Eruption, Gravity Crush, Gatling Barrage)
+  else if (isPack2SignatureFinisher(koId)) {
+    renderPack2SignatureFinisher({
+      ctx,
+      w,
+      h,
+      groundY,
+      koId,
+      attackerSide,
+      viewerRole,
+      camera,
+    });
+    if (p < 0.07) {
+      const introFade = 1 - easeOutCubic(p / 0.07);
+      ctx.fillStyle = `rgba(9, 9, 11, ${introFade * 0.92})`;
+      ctx.fillRect(0, 0, w, h);
+    } else if (camera.shotProgress < 0.08 && camera.shot !== 'climax_wide') {
+      const cutFade = 1 - easeOutCubic(camera.shotProgress / 0.08);
+      ctx.fillStyle = `rgba(9, 9, 11, ${cutFade * 0.5})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+  }
+  // Dispatch Pack 3 signature finishers (Domain Collapse, Railgun Coin, Time Stop, Dragon Fang, Mirror Dimension, Black Hole, Judgement Cut, Hellfire Slam)
+  else if (isPack3SignatureFinisher(koId)) {
+    renderPack3SignatureFinisher({
+      ctx,
+      w,
+      h,
+      groundY,
+      koId,
+      attackerSide,
+      viewerRole,
+      camera,
+    });
+    if (p < 0.07) {
+      const introFade = 1 - easeOutCubic(p / 0.07);
+      ctx.fillStyle = `rgba(9, 9, 11, ${introFade * 0.92})`;
+      ctx.fillRect(0, 0, w, h);
+    } else if (camera.shotProgress < 0.08 && camera.shot !== 'climax_wide') {
+      const cutFade = 1 - easeOutCubic(camera.shotProgress / 0.08);
+      ctx.fillStyle = `rgba(9, 9, 11, ${cutFade * 0.5})`;
       ctx.fillRect(0, 0, w, h);
     }
   }

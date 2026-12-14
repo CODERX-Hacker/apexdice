@@ -171,7 +171,12 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
     setError('');
     setBusy(true);
     try {
-      const res = await createOnlineRoom(config, effectiveName, profile?.equippedFinalKoId ?? null);
+      const res = await createOnlineRoom(
+        config,
+        effectiveName,
+        profile?.equippedFinalKoId ?? null,
+        profile?.equippedCharmId ?? null,
+      );
       onRoomEntered(res.code, res.seat, enableVoiceOnJoin);
     } catch (err) {
       setError(formatRoomServiceError(err));
@@ -186,7 +191,12 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
     setError('');
     setBusy(true);
     try {
-      const res = await joinOnlineRoom(joinCode, effectiveName);
+      const res = await joinOnlineRoom(
+        joinCode,
+        effectiveName,
+        profile?.equippedFinalKoId ?? null,
+        profile?.equippedCharmId ?? null,
+      );
       onRoomEntered(res.code, res.seat, enableVoiceOnJoin);
     } catch (err) {
       setError(formatRoomServiceError(err));
@@ -200,7 +210,12 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
     setError('');
     setBusy(true);
     try {
-      const res = await joinOnlineRoom(code, effectiveName);
+      const res = await joinOnlineRoom(
+        code,
+        effectiveName,
+        profile?.equippedFinalKoId ?? null,
+        profile?.equippedCharmId ?? null,
+      );
       onRoomEntered(res.code, res.seat, enableVoiceOnJoin);
     } catch (err) {
       setError(formatRoomServiceError(err));

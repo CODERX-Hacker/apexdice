@@ -570,10 +570,11 @@ export function buildNewRoomPayload(
   displayName: string,
   rawConfig: Partial<MatchConfig>,
   hostFinalKoId: string | null = null,
+  hostCharmId: string | null = null,
 ): OnlineRoomData {
   const config = sanitizeMatchConfig(rawConfig);
   const hostName = displayName.trim().slice(0, 40) || 'Player 1';
-  const initial = createInitialMatch(config, 'online', hostName, '', 'tactician', null, null, hostFinalKoId);
+  const initial = createInitialMatch(config, 'online', hostName, '', 'tactician', hostCharmId, null, hostFinalKoId);
 
   return {
     code,
@@ -590,8 +591,8 @@ export function buildNewRoomPayload(
     roundNumber: initial.roundNumber,
     turnNumber: initial.turnNumber,
     config: initial.config,
-    p1State: toPlayerPayload(initial.players.p1, hostFinalKoId),
-    p2State: toPlayerPayload(initial.players.p2, null),
+    p1State: toPlayerPayload(initial.players.p1, hostFinalKoId, hostCharmId),
+    p2State: toPlayerPayload(initial.players.p2, null, null),
     shopCompleted: { p1: false, p2: false },
     shopSpins: [],
     shopOffers: [],
@@ -638,6 +639,7 @@ export async function createOnlineRoom(
   rawConfig: Partial<MatchConfig>,
   displayName: string,
   hostFinalKoId: string | null = null,
+  hostCharmId: string | null = null,
 ): Promise<{ code: string; seat: SeatId }> {
   const user = auth.currentUser;
   if (user) {
@@ -652,7 +654,14 @@ export async function createOnlineRoom(
     code = generateRoomCode();
   }
 
-  const payload = buildNewRoomPayload(code, actor.uid, actor.displayName, rawConfig, hostFinalKoId);
+  const payload = buildNewRoomPayload(
+    code,
+    actor.uid,
+    actor.displayName,
+    rawConfig,
+    hostFinalKoId,
+    hostCharmId,
+  );
   const path = `rooms/${code}`;
   const roomRef = doc(db, 'rooms', code);
   try {
@@ -670,6 +679,8 @@ export async function createOnlineRoom(
 export async function joinOnlineRoom(
   rawCode: string,
   displayName: string,
+  guestFinalKoId: string | null = null,
+  guestCharmId: string | null = null,
 ): Promise<{ code: string; seat: SeatId }> {
   const user = auth.currentUser;
   if (user) {
@@ -705,11 +716,17 @@ export async function joinOnlineRoom(
   }
 
   const guestName = actor.displayName.trim().slice(0, 40) || 'Player 2';
+  const nextP2State: OnlineRoomPlayerPayload = {
+    ...data.p2State,
+    finalKoId: typeof guestFinalKoId === 'string' && guestFinalKoId.length <= 40 ? guestFinalKoId : null,
+    charmId: typeof guestCharmId === 'string' && guestCharmId.length <= 40 ? guestCharmId : null,
+  };
   try {
     await updateDoc(roomRef, {
       guestUid: actor.uid,
       guestName,
       status: 'playing',
+      p2State: nextP2State,
       updatedAt: serverTimestamp(),
     });
     return { code, seat: 'p2' };

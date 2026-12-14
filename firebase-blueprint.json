@@ -247,7 +247,7 @@
         },
         "unlockedCharms": {
           "type": "array",
-          "description": "List of unlocked profile charm IDs (max 12)."
+          "description": "List of unlocked profile charm IDs (max 24)."
         },
         "equippedCharmId": {
           "type": ["string", "null"],
@@ -256,7 +256,7 @@
         },
         "unlockedFinalKos": {
           "type": "array",
-          "description": "List of unlocked Final KO finisher animation IDs (max 12)."
+          "description": "List of unlocked Final KO finisher animation IDs (max 32)."
         },
         "equippedFinalKoId": {
           "type": ["string", "null"],

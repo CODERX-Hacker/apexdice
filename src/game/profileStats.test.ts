@@ -27,9 +27,11 @@ import {
   GAME_ROLES,
   getArenaRankFromRating,
   getCareerMilestones,
+  getFinalKoMilestoneProgress,
   getFinalKoSpec,
   getNameStyleSpec,
   getRoleSpec,
+  hasSupremeAdminAccess,
   isAdminEmail,
   isFirebaseAdminUser,
   mergeLeaderboardEntries,
@@ -307,9 +309,33 @@ test('all game roles (including Supreme Admin) and charms enforce equal starting
     assert.equal(m.players.p1.credits, m.players.p2.credits, `${role.id} p1 and p2 have identical credits`);
   }
 
+  assert.equal(CHARM_CATALOG.length, 14);
   for (const charm of CHARM_CATALOG) {
     assert.equal(charm.bonusStartingCredits, 0, `${charm.id} charm must not grant extra starting credits`);
   }
+
+  // Strict Supreme Admin role gate: only 'admin' role or verified Firebase Admin email passes
+  const adminUser = {
+    email: ADMIN_EMAIL,
+    emailVerified: true,
+    isAnonymous: false,
+    providerData: [{ providerId: 'google.com', email: ADMIN_EMAIL }],
+  };
+  const regularUser = {
+    email: 'player@example.com',
+    emailVerified: true,
+    isAnonymous: false,
+    providerData: [{ providerId: 'google.com', email: 'player@example.com' }],
+  };
+  assert.equal(hasSupremeAdminAccess(null, null), false);
+  for (const nonAdminRole of ['player', 'kid', 'vip', 'moderator', 'operator'] as const) {
+    const p = createDefaultProfile({ uid: `u_${nonAdminRole}`, displayName: 'Common', accountType: 'guest', role: nonAdminRole });
+    assert.equal(hasSupremeAdminAccess(null, p), false, `guest ${nonAdminRole} must never get admin access`);
+    assert.equal(hasSupremeAdminAccess(regularUser, p), false, `regular ${nonAdminRole} must never get admin access`);
+  }
+  const promotedAdmin = createDefaultProfile({ uid: 'u_admin', displayName: 'Boss', accountType: 'google', role: 'admin' });
+  assert.equal(hasSupremeAdminAccess(regularUser, promotedAdmin), true);
+  assert.equal(hasSupremeAdminAccess(adminUser, null), true);
 
   const kidSpec = getRoleSpec('kid');
   assert.equal(kidSpec.healPowerBonus, 1);
@@ -380,12 +406,28 @@ test('custom name styles and exclusive Admin sovereign avatar gate non-admin use
   assert.ok(getNameStyleSpec('royal').adminOnly);
 });
 
-test('FINAL_KO_CATALOG exposes 9 finishers, unlocks via milestones, and preserves custom charm/KO choices', () => {
-  assert.equal(FINAL_KO_CATALOG.length, 9);
+test('FINAL_KO_CATALOG exposes 25 finishers (including Pack 3), unlocks via milestones, and tracks live progress', () => {
+  assert.equal(FINAL_KO_CATALOG.length, 25);
   assert.equal(getFinalKoSpec('snipe')?.name, 'Snipe');
   assert.equal(getFinalKoSpec('icebreaker')?.name, 'Icebreaker');
   assert.equal(getFinalKoSpec('the_nuke')?.name, 'The Nuke');
   assert.equal(getFinalKoSpec('hollow_purple')?.name, 'Hollow Purple');
+  assert.equal(getFinalKoSpec('frag_out')?.name, 'Frag Out');
+  assert.equal(getFinalKoSpec('black_flash')?.name, 'Black Flash');
+  assert.equal(getFinalKoSpec('crimson_chain')?.name, 'Crimson Chain');
+  assert.equal(getFinalKoSpec('orbital_laser')?.name, 'Orbital Laser');
+  assert.equal(getFinalKoSpec('soul_reaper')?.name, 'Soul Reaper');
+  assert.equal(getFinalKoSpec('magma_eruption')?.name, 'Magma Eruption');
+  assert.equal(getFinalKoSpec('gravity_crush')?.name, 'Gravity Crush');
+  assert.equal(getFinalKoSpec('gatling_barrage')?.name, 'Gatling Barrage');
+  assert.equal(getFinalKoSpec('domain_collapse')?.name, 'Domain Collapse');
+  assert.equal(getFinalKoSpec('railgun_coin')?.name, 'Railgun Coin');
+  assert.equal(getFinalKoSpec('time_stop')?.name, 'Time Stop');
+  assert.equal(getFinalKoSpec('dragon_fang')?.name, 'Dragon Fang');
+  assert.equal(getFinalKoSpec('mirror_dimension')?.name, 'Mirror Dimension');
+  assert.equal(getFinalKoSpec('black_hole')?.name, 'Black Hole');
+  assert.equal(getFinalKoSpec('judgement_cut')?.name, 'Judgement Cut');
+  assert.equal(getFinalKoSpec('hellfire_slam')?.name, 'Hellfire Slam');
   assert.equal(getFinalKoSpec('solar_guillotine')?.name, 'Solar Guillotine');
   assert.equal(getFinalKoSpec('twin_phantom_rush')?.id, 'phantom_blitz');
   assert.equal(getFinalKoSpec('sovereign_verdict')?.id, 'thunder_sovereign');
@@ -398,23 +440,46 @@ test('FINAL_KO_CATALOG exposes 9 finishers, unlocks via milestones, and preserve
   });
   assert.deepEqual(evaluateUnlockedFinalKos(rookie), []);
 
+  const midTier = {
+    ...rookie,
+    matchesWon: 2,
+    kills: 5,
+    totalDamageDealt: 100,
+    totalDamageBlocked: 60,
+    clashesParried: 8,
+    clashesWon: 20,
+    biggestRoll: 12,
+  };
+  const midUnlocks = evaluateUnlockedFinalKos(midTier);
+  assert.ok(midUnlocks.includes('frag_out'));
+  assert.ok(midUnlocks.includes('black_flash'));
+  assert.ok(midUnlocks.includes('crimson_chain'));
+  assert.ok(midUnlocks.includes('orbital_laser'));
+  assert.ok(midUnlocks.includes('soul_reaper'));
+  assert.ok(midUnlocks.includes('magma_eruption'));
+  assert.ok(midUnlocks.includes('gravity_crush'));
+  assert.equal(midUnlocks.includes('gatling_barrage'), false);
+
+  const gatlingSpec = getFinalKoSpec('gatling_barrage')!;
+  const gatlingProg = getFinalKoMilestoneProgress(gatlingSpec, { ...rookie, kills: 6, bestWinStreak: 2 });
+  assert.equal(gatlingProg.current, 2);
+  assert.equal(gatlingProg.target, 4);
+  assert.equal(gatlingProg.pct, 50);
+
   const afterMilestone = evaluateUnlockedFinalKos({
     ...rookie,
-    matchesWon: 3,
-    kills: 10,
-    totalDamageDealt: 320,
-    rating: 1500,
+    matchesWon: 7,
+    kills: 30,
+    coinTossWins: 3,
+    totalDamageDealt: 350,
+    totalDamageBlocked: 100,
+    clashesParried: 12,
+    clashesWon: 25,
+    biggestRoll: 14,
+    rating: 1700,
     bestWinStreak: 5,
   });
-  assert.ok(afterMilestone.includes('snipe'));
-  assert.ok(afterMilestone.includes('icebreaker'));
-  assert.ok(afterMilestone.includes('the_nuke'));
-  assert.ok(afterMilestone.includes('hollow_purple'));
-  assert.ok(afterMilestone.includes('meteor_sunder'));
-  assert.ok(afterMilestone.includes('phantom_blitz'));
-  assert.ok(afterMilestone.includes('solar_guillotine'));
-  assert.ok(afterMilestone.includes('void_tempest'));
-  assert.ok(afterMilestone.includes('thunder_sovereign'));
+  assert.equal(afterMilestone.length, 25);
 
   // Preserves custom equipped charm (including null), equipped Final KO, and avatar on admin reload
   const customAdmin = {
@@ -429,7 +494,7 @@ test('FINAL_KO_CATALOG exposes 9 finishers, unlocks via milestones, and preserve
     asAdminOwner: true,
     preserveEquipped: true,
   });
-  assert.equal(preserved.unlockedFinalKos?.length, 9);
+  assert.equal(preserved.unlockedFinalKos?.length, 25);
   assert.equal(preserved.equippedCharmId, null);
   assert.equal(preserved.equippedFinalKoId, 'hollow_purple');
   assert.equal(preserved.avatarId, 'cyber');
