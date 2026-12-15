@@ -15,6 +15,15 @@ import {
   isMicTransmitting,
   MicMode,
 } from '../game/proximityAudio';
+import {
+  encodeIceSignalPayload,
+  encodeSdpSignalPayload,
+  evaluateIncomingOffer,
+  isPolitePeer,
+  selectInitialRemoteSignals,
+  decodeSignalPayload,
+  VoiceSignalRecord,
+} from '../game/voiceSignaling';
 import { SeatId } from '../game/types';
 
 export type MicPermissionState = 'idle' | 'granted' | 'denied' | 'unavailable';
@@ -28,20 +37,16 @@ export interface VoiceTelemetrySnapshot {
   proximityZone: 'close' | 'mid' | 'far' | 'deafened';
 }
 
-interface VoiceSignalDoc {
-  signalId: string;
-  roomCode: string;
-  senderSeat: SeatId;
-  kind: 'offer' | 'answer' | 'ice';
-  payload: string;
-}
-
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
   ],
 };
+
+function makeSessionId(seat: SeatId): string {
+  return `${seat}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
 
 export class ProximityVoiceController {
   private listeners = new Set<(snap: VoiceTelemetrySnapshot) => void>();
@@ -65,14 +70,20 @@ export class ProximityVoiceController {
   private pc: RTCPeerConnection | null = null;
   private unsubSignals: Unsubscribe | null = null;
   private seenSignals = new Set<string>();
+  private handledOfferIdsByRoom = new Map<string, Set<string>>();
+  private localSessionId: string | null = null;
+  private activeRemoteSessionId: string | null = null;
   private pendingIce: RTCIceCandidateInit[] = [];
   private makingOffer = false;
+  private ignoreOffer = false;
+  private signalQueue: Promise<void> = Promise.resolve();
 
   private localStream: MediaStream | null = null;
   private audioSender: RTCRtpSender | null = null;
   private micRequestPromise: Promise<MediaStream | null> | null = null;
 
   private audioCtx: AudioContext | null = null;
+  private localSource: MediaStreamAudioSourceNode | null = null;
   private localAnalyser: AnalyserNode | null = null;
   private localData: Uint8Array<ArrayBuffer> | null = null;
   private remoteSource: MediaStreamAudioSourceNode | null = null;
@@ -84,8 +95,14 @@ export class ProximityVoiceController {
   private fallbackAudioEl: HTMLAudioElement | null = null;
 
   private vadTimer: number | null = null;
+  private gestureUnlockBound = false;
   private distanceNorm = 0.5;
   private relativeHorizontal = 0;
+
+  private readonly handleUserGestureUnlock = () => {
+    if (!this.enabled) return;
+    this.unlockAudio();
+  };
 
   subscribe(listener: (snap: VoiceTelemetrySnapshot) => void): () => void {
     this.listeners.add(listener);
@@ -113,6 +130,36 @@ export class ProximityVoiceController {
     }
   }
 
+  public unlockAudio(): void {
+    const ctx = this.ensureAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(() => {
+          this.syncRemotePlaybackRouting();
+        })
+        .catch(() => {});
+    }
+    if (this.fallbackAudioEl && this.fallbackAudioEl.paused) {
+      void this.fallbackAudioEl.play().catch(() => {});
+    }
+    this.syncRemotePlaybackRouting();
+  }
+
+  private attachGestureListeners(): void {
+    if (this.gestureUnlockBound || typeof window === 'undefined') return;
+    window.addEventListener('pointerdown', this.handleUserGestureUnlock, { passive: true });
+    window.addEventListener('keydown', this.handleUserGestureUnlock, { passive: true });
+    this.gestureUnlockBound = true;
+  }
+
+  private detachGestureListeners(): void {
+    if (!this.gestureUnlockBound || typeof window === 'undefined') return;
+    window.removeEventListener('pointerdown', this.handleUserGestureUnlock);
+    window.removeEventListener('keydown', this.handleUserGestureUnlock);
+    this.gestureUnlockBound = false;
+  }
+
   async setVoiceControls(
     enabled: boolean,
     micMode: MicMode,
@@ -126,6 +173,7 @@ export class ProximityVoiceController {
     this.deafened = deafened;
 
     if (!enabled) {
+      this.detachGestureListeners();
       this.stopLocalMic();
       this.teardownPeerAndSignals();
       this.emit({
@@ -137,6 +185,7 @@ export class ProximityVoiceController {
       return;
     }
 
+    this.attachGestureListeners();
     this.emit({ enabled: true });
 
     if (!wasEnabled && this.roomCode && this.mySeat && !this.pc) {
@@ -160,6 +209,9 @@ export class ProximityVoiceController {
     if (this.roomCode === roomCode && this.mySeat === mySeat && (!this.enabled || this.pc)) {
       return;
     }
+    if (this.roomCode && this.roomCode !== roomCode) {
+      this.handledOfferIdsByRoom.delete(this.roomCode);
+    }
     this.roomCode = roomCode;
     this.mySeat = mySeat;
     if (this.enabled) {
@@ -180,6 +232,7 @@ export class ProximityVoiceController {
   }
 
   dispose(): void {
+    this.detachGestureListeners();
     this.stopLocalMic();
     this.teardownPeerAndSignals();
     if (this.vadTimer !== null) {
@@ -187,9 +240,11 @@ export class ProximityVoiceController {
       this.vadTimer = null;
     }
     if (this.audioCtx) {
+      this.audioCtx.onstatechange = null;
       void this.audioCtx.close().catch(() => {});
       this.audioCtx = null;
     }
+    this.handledOfferIdsByRoom.clear();
     this.listeners.clear();
   }
 
@@ -200,10 +255,19 @@ export class ProximityVoiceController {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return null;
-      this.audioCtx = new Ctx();
+      const ctx = new Ctx();
+      ctx.onstatechange = () => {
+        this.syncRemotePlaybackRouting();
+      };
+      this.audioCtx = ctx;
     }
     if (this.audioCtx.state === 'suspended') {
-      void this.audioCtx.resume().catch(() => {});
+      void this.audioCtx
+        .resume()
+        .then(() => {
+          this.syncRemotePlaybackRouting();
+        })
+        .catch(() => {});
     }
     return this.audioCtx;
   }
@@ -264,6 +328,14 @@ export class ProximityVoiceController {
     if (this.audioSender && this.pc) {
       void this.audioSender.replaceTrack(null).catch(() => {});
     }
+    if (this.localSource) {
+      try {
+        this.localSource.disconnect();
+      } catch {
+        // Ignore already-disconnected source
+      }
+      this.localSource = null;
+    }
     this.localAnalyser = null;
     this.localData = null;
     this.emit({ localSpeaking: false });
@@ -285,13 +357,19 @@ export class ProximityVoiceController {
     const ctx = this.ensureAudioContext();
     if (!ctx) return;
     try {
+      if (this.localSource) {
+        this.localSource.disconnect();
+        this.localSource = null;
+      }
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       source.connect(analyser);
+      this.localSource = source;
       this.localAnalyser = analyser;
       this.localData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
     } catch {
+      this.localSource = null;
       this.localAnalyser = null;
       this.localData = null;
     }
@@ -302,10 +380,86 @@ export class ProximityVoiceController {
     const audioTrack = stream.getAudioTracks()[0];
     if (!audioTrack) return;
     if (this.audioSender) {
+      const transceiver = this.pc
+        .getTransceivers()
+        .find((t) => t.sender === this.audioSender);
+      if (transceiver && transceiver.direction !== 'sendrecv') {
+        transceiver.direction = 'sendrecv';
+      }
       void this.audioSender.replaceTrack(audioTrack).catch(() => {});
+    }
+  }
+
+  private getHandledOffersSet(roomCode: string): Set<string> {
+    let set = this.handledOfferIdsByRoom.get(roomCode);
+    if (!set) {
+      set = new Set<string>();
+      this.handledOfferIdsByRoom.set(roomCode, set);
+    }
+    return set;
+  }
+
+  private ensureOffererTransceiver(pc: RTCPeerConnection): RTCRtpSender {
+    if (this.audioSender) {
+      const existing = pc.getTransceivers().find((t) => t.sender === this.audioSender);
+      if (existing) {
+        existing.direction = 'sendrecv';
+        return this.audioSender;
+      }
+    }
+
+    const associated = pc
+      .getTransceivers()
+      .find((t) => t.receiver.track?.kind === 'audio' || t.sender.track?.kind === 'audio');
+    if (associated) {
+      associated.direction = 'sendrecv';
+      this.audioSender = associated.sender;
     } else {
-      this.audioSender = this.pc.addTrack(audioTrack, stream);
-      void this.maybeSendOffer();
+      const transceiver = pc.addTransceiver('audio', { direction: 'sendrecv' });
+      this.audioSender = transceiver.sender;
+    }
+
+    if (this.localStream) {
+      const track = this.localStream.getAudioTracks()[0];
+      if (track) {
+        void this.audioSender.replaceTrack(track).catch(() => {});
+      }
+    }
+    return this.audioSender;
+  }
+
+  private bindNegotiatedAudioTransceiver(pc: RTCPeerConnection): void {
+    const transceivers = pc.getTransceivers();
+    const negotiated =
+      transceivers.find(
+        (t) =>
+          t.mid !== null &&
+          (t.receiver.track?.kind === 'audio' || t.sender.track?.kind === 'audio'),
+      ) ??
+      transceivers.find((t) => t.mid !== null) ??
+      transceivers[0];
+
+    if (!negotiated) return;
+
+    negotiated.direction = 'sendrecv';
+    this.audioSender = negotiated.sender;
+
+    // Stop any orphaned unassociated local transceivers so Unified Plan never splits send vs recv
+    for (const t of transceivers) {
+      if (t !== negotiated && t.mid === null) {
+        try {
+          t.stop();
+        } catch {
+          // Ignore stop errors if already stopped
+        }
+      }
+    }
+
+    if (this.localStream) {
+      const track = this.localStream.getAudioTracks()[0];
+      if (track) {
+        void this.audioSender.replaceTrack(track).catch(() => {});
+      }
     }
   }
 
@@ -314,63 +468,102 @@ export class ProximityVoiceController {
     if (typeof RTCPeerConnection === 'undefined') return;
 
     const pc = new RTCPeerConnection(RTC_CONFIG);
+    const sessionId = makeSessionId(mySeat);
     this.pc = pc;
+    this.localSessionId = sessionId;
+    this.activeRemoteSessionId = null;
     this.seenSignals.clear();
     this.pendingIce = [];
-
-    // Ensure receive capability even when mic is muted
-    const transceiver = pc.addTransceiver('audio', { direction: 'sendrecv' });
-    this.audioSender = transceiver.sender;
-
-    if (this.localStream) {
-      const track = this.localStream.getAudioTracks()[0];
-      if (track) {
-        void this.audioSender.replaceTrack(track).catch(() => {});
-      }
-    }
+    this.makingOffer = false;
+    this.ignoreOffer = false;
+    this.signalQueue = Promise.resolve();
 
     pc.onicecandidate = (event) => {
-      if (event.candidate && this.roomCode === roomCode && this.mySeat === mySeat) {
-        void this.publishSignal(roomCode, mySeat, 'ice', JSON.stringify(event.candidate.toJSON()));
+      if (event.candidate && this.roomCode === roomCode && this.mySeat === mySeat && this.pc === pc) {
+        void this.publishSignal(
+          roomCode,
+          mySeat,
+          'ice',
+          encodeIceSignalPayload(event.candidate.toJSON(), sessionId),
+        );
       }
     };
 
-    pc.onconnectionstatechange = () => {
+    const updateConnected = () => {
+      if (this.pc !== pc) return;
       const connected =
-        pc.connectionState === 'connected' || pc.iceConnectionState === 'connected';
+        pc.connectionState === 'connected' ||
+        pc.iceConnectionState === 'connected' ||
+        pc.iceConnectionState === 'completed';
       this.emit({ peerConnected: connected });
     };
 
-    pc.oniceconnectionstatechange = () => {
-      const connected =
-        pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
-      this.emit({ peerConnected: connected });
-    };
+    pc.onconnectionstatechange = updateConnected;
+    pc.oniceconnectionstatechange = updateConnected;
 
     pc.ontrack = (event) => {
+      if (this.pc !== pc) return;
       const remoteStream = event.streams[0] ?? new MediaStream([event.track]);
       this.attachRemoteAudio(remoteStream);
     };
 
     pc.onnegotiationneeded = () => {
-      if (mySeat === 'p1') {
-        void this.maybeSendOffer();
+      if (this.pc !== pc) return;
+      if (this.audioSender) {
+        void this.maybeSendOffer(pc, roomCode, mySeat, sessionId);
       }
     };
 
     const signalsRef = collection(db, 'rooms', roomCode, 'voiceSignals');
     const q = query(signalsRef, orderBy('createdAt', 'asc'));
+    let isInitialSnapshot = true;
 
     this.unsubSignals = onSnapshot(
       q,
       (snap) => {
+        if (this.pc !== pc) return;
+        const handledOffers = this.getHandledOffersSet(roomCode);
+
+        if (isInitialSnapshot) {
+          isInitialSnapshot = false;
+          const allDocs: VoiceSignalRecord[] = [];
+          for (const docSnap of snap.docs) {
+            const data = docSnap.data() as VoiceSignalRecord;
+            if (!data || !data.signalId) continue;
+            this.seenSignals.add(data.signalId);
+            allDocs.push(data);
+          }
+
+          const initialSignals = selectInitialRemoteSignals(
+            allDocs,
+            mySeat,
+            handledOffers,
+            sessionId,
+          );
+
+          this.enqueueSignalWork(async () => {
+            if (this.pc !== pc) return;
+            for (const sig of initialSignals) {
+              await this.processRemoteSignal(pc, roomCode, mySeat, sessionId, sig);
+            }
+            // Only initiate an offer if no remote offer was already answered on startup
+            if (this.pc === pc && !this.audioSender) {
+              this.ensureOffererTransceiver(pc);
+              await this.maybeSendOffer(pc, roomCode, mySeat, sessionId);
+            }
+          });
+          return;
+        }
+
         for (const change of snap.docChanges()) {
           if (change.type !== 'added') continue;
-          const data = change.doc.data() as VoiceSignalDoc;
+          const data = change.doc.data() as VoiceSignalRecord;
           if (!data || !data.signalId || this.seenSignals.has(data.signalId)) continue;
           this.seenSignals.add(data.signalId);
           if (data.senderSeat === mySeat) continue;
-          void this.handleRemoteSignal(data);
+          this.enqueueSignalWork(() =>
+            this.processRemoteSignal(pc, roomCode, mySeat, sessionId, data),
+          );
         }
       },
       () => {
@@ -378,10 +571,11 @@ export class ProximityVoiceController {
       },
     );
 
-    if (mySeat === 'p1') {
-      void this.maybeSendOffer();
-    }
     this.ensureVadLoop();
+  }
+
+  private enqueueSignalWork(task: () => Promise<void>): void {
+    this.signalQueue = this.signalQueue.then(task).catch(() => {});
   }
 
   private teardownPeerAndSignals(): void {
@@ -398,12 +592,20 @@ export class ProximityVoiceController {
       this.pc.close();
       this.pc = null;
     }
+    this.localSessionId = null;
+    this.activeRemoteSessionId = null;
     this.audioSender = null;
     this.pendingIce = [];
     this.seenSignals.clear();
+    this.makingOffer = false;
+    this.ignoreOffer = false;
 
     if (this.remoteSource) {
-      this.remoteSource.disconnect();
+      try {
+        this.remoteSource.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
       this.remoteSource = null;
     }
     this.remoteFilter = null;
@@ -421,20 +623,26 @@ export class ProximityVoiceController {
     this.emit({ peerConnected: false, remoteSpeaking: false });
   }
 
-  private async maybeSendOffer(): Promise<void> {
-    if (!this.pc || !this.roomCode || !this.mySeat || this.makingOffer) return;
-    if (this.mySeat !== 'p1') return;
+  private async maybeSendOffer(
+    pc: RTCPeerConnection,
+    roomCode: string,
+    mySeat: SeatId,
+    sessionId: string,
+  ): Promise<void> {
+    if (this.pc !== pc || this.roomCode !== roomCode || this.mySeat !== mySeat) return;
+    if (this.makingOffer || pc.signalingState !== 'stable') return;
     try {
       this.makingOffer = true;
-      const offer = await this.pc.createOffer();
-      if (this.pc.signalingState !== 'stable') return;
-      await this.pc.setLocalDescription(offer);
-      if (this.pc.localDescription) {
+      this.ensureOffererTransceiver(pc);
+      const offer = await pc.createOffer();
+      if (this.pc !== pc || pc.signalingState !== 'stable') return;
+      await pc.setLocalDescription(offer);
+      if (pc.localDescription) {
         await this.publishSignal(
-          this.roomCode,
-          this.mySeat,
+          roomCode,
+          mySeat,
           'offer',
-          JSON.stringify(this.pc.localDescription.toJSON()),
+          encodeSdpSignalPayload(pc.localDescription.toJSON(), sessionId),
         );
       }
     } catch {
@@ -444,42 +652,93 @@ export class ProximityVoiceController {
     }
   }
 
-  private async handleRemoteSignal(signal: VoiceSignalDoc): Promise<void> {
-    if (!this.pc || !this.roomCode || !this.mySeat) return;
+  private async processRemoteSignal(
+    pc: RTCPeerConnection,
+    roomCode: string,
+    mySeat: SeatId,
+    localSessionId: string,
+    signal: VoiceSignalRecord,
+  ): Promise<void> {
+    if (this.pc !== pc || this.roomCode !== roomCode || this.mySeat !== mySeat) return;
+    const decoded = decodeSignalPayload(signal.kind, signal.payload);
+    if (!decoded) return;
+
+    const polite = isPolitePeer(mySeat);
+    const handledOffers = this.getHandledOffersSet(roomCode);
+
     try {
-      if (signal.kind === 'offer') {
-        const desc = JSON.parse(signal.payload) as RTCSessionDescriptionInit;
-        if (this.pc.signalingState !== 'stable') {
-          await Promise.all([
-            this.pc.setLocalDescription({ type: 'rollback' }),
-            this.pc.setRemoteDescription(new RTCSessionDescription(desc)),
-          ]);
-        } else {
-          await this.pc.setRemoteDescription(new RTCSessionDescription(desc));
+      if (signal.kind === 'offer' && decoded.sdp) {
+        const decision = evaluateIncomingOffer({
+          polite,
+          makingOffer: this.makingOffer,
+          signalingState: pc.signalingState,
+          signalId: signal.signalId,
+          handledOfferIds: handledOffers,
+        });
+
+        if (decision === 'ignore_stale') {
+          return;
         }
-        await this.flushPendingIce();
-        const answer = await this.pc.createAnswer();
-        await this.pc.setLocalDescription(answer);
-        if (this.pc.localDescription) {
+        if (decision === 'ignore_glare') {
+          this.ignoreOffer = true;
+          return;
+        }
+
+        this.ignoreOffer = false;
+        handledOffers.add(signal.signalId);
+
+        if (decoded.sessionId && decoded.sessionId !== this.activeRemoteSessionId) {
+          this.pendingIce = [];
+          this.activeRemoteSessionId = decoded.sessionId;
+        }
+
+        if (pc.signalingState !== 'stable') {
+          await pc.setLocalDescription({ type: 'rollback' });
+        }
+        await pc.setRemoteDescription(new RTCSessionDescription(decoded.sdp));
+        this.bindNegotiatedAudioTransceiver(pc);
+        await this.flushPendingIce(pc);
+
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        if (pc.localDescription) {
           await this.publishSignal(
-            this.roomCode,
-            this.mySeat,
+            roomCode,
+            mySeat,
             'answer',
-            JSON.stringify(this.pc.localDescription.toJSON()),
+            encodeSdpSignalPayload(
+              pc.localDescription.toJSON(),
+              localSessionId,
+              Date.now(),
+              decoded.sessionId,
+            ),
           );
         }
-      } else if (signal.kind === 'answer') {
-        if (this.pc.signalingState === 'have-local-offer') {
-          const desc = JSON.parse(signal.payload) as RTCSessionDescriptionInit;
-          await this.pc.setRemoteDescription(new RTCSessionDescription(desc));
-          await this.flushPendingIce();
+      } else if (signal.kind === 'answer' && decoded.sdp) {
+        if (decoded.targetSessionId && decoded.targetSessionId !== localSessionId) {
+          return;
         }
-      } else if (signal.kind === 'ice') {
-        const cand = JSON.parse(signal.payload) as RTCIceCandidateInit;
-        if (this.pc.remoteDescription) {
-          await this.pc.addIceCandidate(new RTCIceCandidate(cand));
-        } else {
-          this.pendingIce.push(cand);
+        if (pc.signalingState === 'have-local-offer') {
+          this.ignoreOffer = false;
+          if (decoded.sessionId) {
+            this.activeRemoteSessionId = decoded.sessionId;
+          }
+          await pc.setRemoteDescription(new RTCSessionDescription(decoded.sdp));
+          this.bindNegotiatedAudioTransceiver(pc);
+          await this.flushPendingIce(pc);
+        }
+      } else if (signal.kind === 'ice' && decoded.candidate) {
+        if (
+          this.activeRemoteSessionId &&
+          decoded.sessionId &&
+          decoded.sessionId !== this.activeRemoteSessionId
+        ) {
+          return;
+        }
+        if (pc.remoteDescription && !this.ignoreOffer) {
+          await pc.addIceCandidate(new RTCIceCandidate(decoded.candidate));
+        } else if (!this.ignoreOffer) {
+          this.pendingIce.push(decoded.candidate);
         }
       }
     } catch {
@@ -487,12 +746,12 @@ export class ProximityVoiceController {
     }
   }
 
-  private async flushPendingIce(): Promise<void> {
-    if (!this.pc || !this.pc.remoteDescription) return;
+  private async flushPendingIce(pc: RTCPeerConnection): Promise<void> {
+    if (this.pc !== pc || !pc.remoteDescription) return;
     const queue = this.pendingIce.splice(0, this.pendingIce.length);
     for (const cand of queue) {
       try {
-        await this.pc.addIceCandidate(new RTCIceCandidate(cand));
+        await pc.addIceCandidate(new RTCIceCandidate(cand));
       } catch {
         // Ignore stale candidate
       }
@@ -502,7 +761,7 @@ export class ProximityVoiceController {
   private async publishSignal(
     roomCode: string,
     senderSeat: SeatId,
-    kind: VoiceSignalDoc['kind'],
+    kind: VoiceSignalRecord['kind'],
     payload: string,
   ): Promise<void> {
     if (payload.length < 2 || payload.length > 16000) return;
@@ -530,7 +789,7 @@ export class ProximityVoiceController {
       const audio = document.createElement('audio');
       audio.autoplay = true;
       audio.setAttribute('playsinline', 'true');
-      audio.muted = Boolean(ctx); // WebAudio handles spatial output when AudioContext is active
+      audio.muted = this.deafened;
       audio.style.display = 'none';
       audio.srcObject = stream;
       document.body.appendChild(audio);
@@ -538,9 +797,15 @@ export class ProximityVoiceController {
       this.fallbackAudioEl = audio;
     } else if (this.fallbackAudioEl) {
       this.fallbackAudioEl.srcObject = stream;
+      if (this.fallbackAudioEl.paused) {
+        void this.fallbackAudioEl.play().catch(() => {});
+      }
     }
 
-    if (!ctx) return;
+    if (!ctx) {
+      this.syncRemotePlaybackRouting();
+      return;
+    }
     try {
       if (this.remoteSource) {
         this.remoteSource.disconnect();
@@ -567,9 +832,24 @@ export class ProximityVoiceController {
       this.remoteData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
       this.applySpatialParams();
     } catch {
-      if (this.fallbackAudioEl) {
-        this.fallbackAudioEl.muted = this.deafened;
-      }
+      this.remoteGain = null;
+      this.syncRemotePlaybackRouting();
+    }
+  }
+
+  private syncRemotePlaybackRouting(): void {
+    const params = computeSpatialAudioParams(
+      this.distanceNorm,
+      this.deafened,
+      this.relativeHorizontal,
+    );
+    const ctxRunning = Boolean(
+      this.audioCtx && this.audioCtx.state === 'running' && this.remoteGain,
+    );
+    if (this.fallbackAudioEl) {
+      // Keep fallback <audio> active if AudioContext is suspended due to autoplay rules
+      this.fallbackAudioEl.muted = ctxRunning || this.deafened;
+      this.fallbackAudioEl.volume = params.gain;
     }
   }
 
@@ -587,10 +867,7 @@ export class ProximityVoiceController {
       this.remotePanner.pan.setTargetAtTime(params.pan, t, 0.06);
       this.remoteGain.gain.setTargetAtTime(params.gain, t, 0.05);
     }
-    if (this.fallbackAudioEl) {
-      this.fallbackAudioEl.muted = Boolean(this.remoteGain) || this.deafened;
-      this.fallbackAudioEl.volume = params.gain;
-    }
+    this.syncRemotePlaybackRouting();
   }
 
   private ensureVadLoop(): void {

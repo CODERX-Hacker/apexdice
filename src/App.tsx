@@ -892,6 +892,7 @@ function ApexDiceApp() {
   );
 
   const handleToggleVoiceEnabled = useCallback(() => {
+    voiceControllerRef.current?.unlockAudio();
     setVoiceEnabled((prev) => {
       const next = !prev;
       setMicMode(next ? 'ptt' : 'muted');
@@ -901,12 +902,21 @@ function ApexDiceApp() {
   }, []);
 
   const handleCycleMicMode = useCallback(() => {
+    voiceControllerRef.current?.unlockAudio();
     setMicMode((prev) => cycleMicMode(prev));
     setPttPressed(false);
   }, []);
 
   const handleToggleDeafen = useCallback(() => {
+    voiceControllerRef.current?.unlockAudio();
     setDeafened((prev) => !prev);
+  }, []);
+
+  const handlePttHoldChange = useCallback((pressed: boolean) => {
+    if (pressed) {
+      voiceControllerRef.current?.unlockAudio();
+    }
+    setPttPressed(pressed);
   }, []);
 
   const p1Speaking =
@@ -1651,6 +1661,7 @@ function ApexDiceApp() {
                   onToggleVoiceEnabled={handleToggleVoiceEnabled}
                   onCycleMicMode={handleCycleMicMode}
                   onToggleDeafen={handleToggleDeafen}
+                  onPttHoldChange={handlePttHoldChange}
                 />
               )}
               {isSupremeAdmin && (

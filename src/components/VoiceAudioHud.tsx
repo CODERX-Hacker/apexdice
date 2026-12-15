@@ -14,6 +14,7 @@ interface VoiceAudioHudProps {
   onToggleVoiceEnabled: () => void;
   onCycleMicMode: () => void;
   onToggleDeafen: () => void;
+  onPttHoldChange?: (pressed: boolean) => void;
 }
 
 export const VoiceAudioHud: React.FC<VoiceAudioHudProps> = ({
@@ -27,6 +28,7 @@ export const VoiceAudioHud: React.FC<VoiceAudioHudProps> = ({
   onToggleVoiceEnabled,
   onCycleMicMode,
   onToggleDeafen,
+  onPttHoldChange,
 }) => {
   if (!voiceEnabled) {
     return (
@@ -86,7 +88,7 @@ export const VoiceAudioHud: React.FC<VoiceAudioHudProps> = ({
         title={
           micDenied
             ? 'Microphone permission blocked or unavailable in browser'
-            : 'Click to cycle Mic: Push-to-Talk (Hold V) -> Open Mic -> Muted'
+            : 'Click to cycle Mic: Push-to-Talk (Hold V) -> Muted -> Mic Live'
         }
         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${micClasses}`}
       >
@@ -100,6 +102,26 @@ export const VoiceAudioHud: React.FC<VoiceAudioHudProps> = ({
         )}
         <span>{micLabel}</span>
       </button>
+
+      {micMode === 'ptt' && !micDenied && onPttHoldChange && (
+        <button
+          type="button"
+          data-testid="voice-ptt-hold-btn"
+          aria-label="Hold to talk"
+          title="Press and hold to talk (or hold V on keyboard)"
+          onPointerDown={() => onPttHoldChange(true)}
+          onPointerUp={() => onPttHoldChange(false)}
+          onPointerLeave={() => onPttHoldChange(false)}
+          onPointerCancel={() => onPttHoldChange(false)}
+          className={`px-2 py-1 rounded-md border text-xs font-bold transition-colors cursor-pointer select-none whitespace-nowrap ${
+            pttPressed
+              ? 'bg-emerald-600 border-emerald-700 text-white'
+              : 'bg-amber-400 hover:bg-amber-300 border-amber-500 text-slate-950'
+          }`}
+        >
+          Hold
+        </button>
+      )}
 
       <button
         type="button"
