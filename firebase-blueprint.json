@@ -497,6 +497,57 @@
         }
       },
       "required": ["signalId", "roomCode", "senderSeat", "kind", "payload", "createdAt"]
+    },
+    "Friendship": {
+      "title": "Bidirectional Duelist Friendship",
+      "description": "Canonical pair record keyed by sorted UIDs tracking friend requests and accepted arena friendships.",
+      "type": "object",
+      "properties": {
+        "pairId": { "type": "string", "minLength": 3, "maxLength": 260 },
+        "uidA": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uidB": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uids": { "type": "array" },
+        "nameA": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "nameB": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "avatarA": { "type": "string" },
+        "avatarB": { "type": "string" },
+        "requesterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "pairId", "uidA", "uidB", "uids", "nameA", "nameB", "avatarA", "avatarB",
+        "requesterUid", "recipientUid", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "DuelChallenge": {
+      "title": "1v1 Friend Duel Challenge",
+      "description": "Real-time 1v1 match invitation linking a challenger, friend recipient, and waiting multiplayer room code.",
+      "type": "object",
+      "properties": {
+        "challengeId": { "type": "string", "minLength": 6, "maxLength": 64 },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "fromAvatarId": { "type": "string" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "toAvatarId": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "roomCode": { "type": "string", "minLength": 6, "maxLength": 6, "pattern": "^[A-Z0-9]{6}$" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined", "cancelled", "expired"] },
+        "rulesetSummary": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "voiceEnabled": { "type": "boolean" },
+        "expiresAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "challengeId", "fromUid", "fromName", "fromAvatarId", "toUid", "toName", "toAvatarId",
+        "participantUids", "roomCode", "status", "rulesetSummary", "voiceEnabled",
+        "expiresAtMs", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -553,6 +604,18 @@
         "$ref": "#/entities/ArenaGlobalConfig"
       },
       "description": "Global arena banner, maintenance mode, and match rules defaults."
+    },
+    "/friendships/{pairId}": {
+      "schema": {
+        "$ref": "#/entities/Friendship"
+      },
+      "description": "Bidirectional friend requests and accepted friendships between duelists."
+    },
+    "/duelChallenges/{challengeId}": {
+      "schema": {
+        "$ref": "#/entities/DuelChallenge"
+      },
+      "description": "Real-time 1v1 friend duel invitations backed by live multiplayer rooms."
     }
   }
 }

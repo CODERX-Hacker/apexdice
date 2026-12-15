@@ -9,6 +9,7 @@ import {
   LogIn,
   Megaphone,
   SlidersHorizontal,
+  Swords,
   UserCheck,
   Users,
   Wifi,
@@ -45,6 +46,8 @@ interface TitleScreenProps {
   onStartLocal: () => void;
   onStartDemo: () => void;
   onOpenOnline: () => void;
+  onOpenFriends: () => void;
+  pendingFriendActionsCount?: number;
   onOpenCustom: () => void;
   onOpenGuide: () => void;
   onOpenAdmin?: () => void;
@@ -69,6 +72,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onStartLocal,
   onStartDemo,
   onOpenOnline,
+  onOpenFriends,
+  pendingFriendActionsCount = 0,
   onOpenCustom,
   onOpenGuide,
   onOpenAdmin,
@@ -411,6 +416,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             >
               <SlidersHorizontal className="w-4 h-4 text-amber-400/90" aria-hidden="true" />
               Custom Match
+            </button>
+            <span className="text-[#4F6860]" aria-hidden="true">
+              ·
+            </span>
+            <button
+              type="button"
+              data-testid="title-friends-btn"
+              onClick={onOpenFriends}
+              className="inline-flex items-center gap-1.5 text-[#E6DFD1] hover:text-amber-400 transition-colors cursor-pointer font-medium whitespace-nowrap"
+            >
+              <Swords className="w-4 h-4 text-amber-400/90" aria-hidden="true" />
+              Friends &amp; 1v1
+              {pendingFriendActionsCount > 0 && (
+                <span className="font-mono text-xs font-bold text-amber-300">
+                  ({pendingFriendActionsCount})
+                </span>
+              )}
             </button>
             <span className="text-[#4F6860]" aria-hidden="true">
               ·

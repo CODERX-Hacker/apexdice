@@ -21,6 +21,11 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import {
+  FriendshipRecord,
+  getRelationshipWithUser,
+  isValidFriendUid,
+} from '../game/friends';
 import { getAttackSpec } from '../game/catalog';
 import {
   AVATAR_OPTIONS,
@@ -78,6 +83,13 @@ interface ProfileModalProps {
   onSelectCharm?: (charmId: string | null) => Promise<void>;
   onSelectFinalKo?: (koId: string | null) => Promise<void>;
   onRefreshLeaderboard: () => Promise<void>;
+  friendships?: FriendshipRecord[];
+  onSendFriendRequest?: (target: PlayerProfile) => Promise<void>;
+  onChallengeFriend?: (friend: {
+    uid: string;
+    displayName: string;
+    avatarId: PlayerProfile['avatarId'];
+  }) => Promise<void>;
 }
 
 export const ProfileModal: React.FC<ProfileModalProps> = ({
@@ -101,6 +113,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onSelectCharm,
   onSelectFinalKo,
   onRefreshLeaderboard,
+  friendships = [],
+  onSendFriendRequest,
+  onChallengeFriend,
 }) => {
   const [tab, setTab] = useState<ProfileTab>(initialTab);
   const [editing, setEditing] = useState(false);
@@ -112,6 +127,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [charmBusy, setCharmBusy] = useState(false);
   const [koBusy, setKoBusy] = useState(false);
   const [previewKoId, setPreviewKoId] = useState<FinalKoId | null>(null);
+  const [socialBusyUid, setSocialBusyUid] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [feedbackIsError, setFeedbackIsError] = useState(false);
 
@@ -1096,6 +1112,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                           <th className="py-2.5 px-3 text-right">K/D</th>
                           <th className="py-2.5 px-3 text-right">KOs</th>
                           <th className="py-2.5 px-3 text-right">Win %</th>
+                          {(onSendFriendRequest || onChallengeFriend) && (
+                            <th className="py-2.5 px-3 text-right">Friend</th>
+                          )}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 font-mono tabular-nums">
@@ -1107,6 +1126,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                           const rowStyle = getNameStyleSpec(row.nameStyle);
                           const rowWin = computeWinRate(row.matchesWon, row.matchesPlayed);
                           const rowCharm = getCharmSpec(row.equippedCharmId);
+                          const canSocial =
+                            Boolean(profile && isValidFriendUid(profile.uid)) &&
+                            isValidFriendUid(row.uid) &&
+                            !isMe;
+                          const rel =
+                            canSocial && profile
+                              ? getRelationshipWithUser(profile.uid, row.uid, friendships)
+                              : null;
                           return (
                             <tr
                               key={row.uid}
@@ -1157,6 +1184,72 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                               </td>
                               <td className="py-2.5 px-3 text-right text-slate-700">{row.kills}</td>
                               <td className="py-2.5 px-3 text-right text-slate-700">{rowWin}%</td>
+                              {(onSendFriendRequest || onChallengeFriend) && (
+                                <td className="py-2.5 px-3 text-right font-sans">
+                                  {!canSocial || !rel ? (
+                                    <span className="text-[11px] text-slate-400">—</span>
+                                  ) : rel.status === 'friends' && onChallengeFriend ? (
+                                    <button
+                                      type="button"
+                                      disabled={socialBusyUid === row.uid}
+                                      onClick={() => {
+                                        setSocialBusyUid(row.uid);
+                                        setFeedback('');
+                                        setFeedbackIsError(false);
+                                        void onChallengeFriend({
+                                          uid: row.uid,
+                                          displayName: row.displayName,
+                                          avatarId: row.avatarId,
+                                        })
+                                          .catch((err) => {
+                                            setFeedbackIsError(true);
+                                            setFeedback(
+                                              err instanceof Error ? err.message : 'Unable to send 1v1 challenge.',
+                                            );
+                                          })
+                                          .finally(() => setSocialBusyUid(null));
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] cursor-pointer whitespace-nowrap"
+                                    >
+                                      <Sword className="w-3 h-3" aria-hidden="true" />
+                                      1v1
+                                    </button>
+                                  ) : rel.status === 'outgoing_pending' ? (
+                                    <span className="text-[11px] font-mono font-bold text-amber-700">
+                                      Sent
+                                    </span>
+                                  ) : rel.status === 'incoming_pending' ? (
+                                    <span className="text-[11px] font-mono font-bold text-emerald-700">
+                                      Pending
+                                    </span>
+                                  ) : onSendFriendRequest ? (
+                                    <button
+                                      type="button"
+                                      disabled={socialBusyUid === row.uid}
+                                      onClick={() => {
+                                        setSocialBusyUid(row.uid);
+                                        setFeedback('');
+                                        setFeedbackIsError(false);
+                                        void onSendFriendRequest(row)
+                                          .then(() => {
+                                            setFeedback(`Friend request sent to ${row.displayName}!`);
+                                          })
+                                          .catch((err) => {
+                                            setFeedbackIsError(true);
+                                            setFeedback(
+                                              err instanceof Error ? err.message : 'Unable to send request.',
+                                            );
+                                          })
+                                          .finally(() => setSocialBusyUid(null));
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] cursor-pointer whitespace-nowrap"
+                                    >
+                                      <UserPlus className="w-3 h-3" aria-hidden="true" />
+                                      Add
+                                    </button>
+                                  ) : null}
+                                </td>
+                              )}
                             </tr>
                           );
                         })}

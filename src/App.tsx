@@ -121,6 +121,27 @@ import {
   VoiceTelemetrySnapshot,
 } from './services/proximityVoiceService';
 import { soundFx } from './utils/sound';
+import {
+  DuelChallengeRecord,
+  FriendshipRecord,
+  getFriendshipPeer,
+  isChallengeActionable,
+  isValidFriendUid,
+} from './game/friends';
+import {
+  acceptDuelChallenge,
+  cancelDuelChallenge,
+  declineDuelChallenge,
+  fetchFriendProfilesByUids,
+  fetchSearchableDuelists,
+  removeFriendship,
+  respondToFriendRequest,
+  sendDuelChallenge,
+  sendFriendRequest,
+  subscribeToFriendships,
+  subscribeToIncomingChallenges,
+  subscribeToOutgoingChallenges,
+} from './services/friendsService';
 import { TitleScreen } from './components/TitleScreen';
 import { CoinToss3D } from './components/CoinToss3D';
 import { ShopScreen } from './components/ShopScreen';
@@ -131,6 +152,8 @@ import { GuidebookModal } from './components/GuidebookModal';
 import { CustomMatchModal } from './components/CustomMatchModal';
 import { OnlineRoomModal, WaitingLobbyBanner } from './components/OnlineRoomModal';
 import { ProfileModal } from './components/ProfileModal';
+import { FriendsModal } from './components/FriendsModal';
+import { IncomingChallengeBanner } from './components/IncomingChallengeBanner';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { OfflineAdminSandboxModal } from './components/OfflineAdminSandboxModal';
 import { GuestAuthModal } from './components/GuestAuthModal';
@@ -149,6 +172,8 @@ function ApexDiceApp() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [onlineOpen, setOnlineOpen] = useState(false);
+  const [friendsOpen, setFriendsOpen] = useState(false);
+  const [friendsTab, setFriendsTab] = useState<'friends' | 'requests' | 'find'>('friends');
   const [profileOpen, setProfileOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [offlineSandboxOpen, setOfflineSandboxOpen] = useState(false);
@@ -188,11 +213,17 @@ function ApexDiceApp() {
   const [lastMatchRecap, setLastMatchRecap] = useState<AppliedMatchResult | null>(null);
   const [globalConfig, setGlobalConfig] = useState<ArenaGlobalConfig>(DEFAULT_ARENA_GLOBAL_CONFIG);
 
-  // Real-Time Online Room state
+  // Real-Time Online Room & Friends / 1v1 Challenge state
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [myOnlineSeat, setMyOnlineSeat] = useState<SeatId | null>(null);
   const [roomStatus, setRoomStatus] = useState<OnlineRoomData['status'] | null>(null);
   const [onlineNotice, setOnlineNotice] = useState('');
+  const [friendships, setFriendships] = useState<FriendshipRecord[]>([]);
+  const [friendProfiles, setFriendProfiles] = useState<PlayerProfile[]>([]);
+  const [incomingChallenges, setIncomingChallenges] = useState<DuelChallengeRecord[]>([]);
+  const [outgoingChallenges, setOutgoingChallenges] = useState<DuelChallengeRecord[]>([]);
+  const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
+  const [challengedFriendName, setChallengedFriendName] = useState<string | null>(null);
 
   // Optional Room Voice Chat state (disabled by default until player opts in)
   const [voiceEnabled, setVoiceEnabled] = useState(false);
@@ -602,6 +633,8 @@ function ApexDiceApp() {
         setActiveRoomCode(null);
         setMyOnlineSeat(null);
         setRoomStatus(null);
+        setActiveChallengeId(null);
+        setChallengedFriendName(null);
         setVoiceEnabled(false);
         setMicMode('muted');
         setPttPressed(false);
@@ -613,6 +646,170 @@ function ApexDiceApp() {
     );
     return unsub;
   }, [activeRoomCode]);
+
+  const enterOnlineRoomSession = useCallback(
+    (code: string, seat: SeatId, enableVoice = false, challengeInfo?: { id: string; friendName: string }) => {
+      clearTimers();
+      setActiveClashOverlay(null);
+      lastAnimatedClashKeyRef.current = '';
+      matchSessionIdRef.current = `m_${Date.now().toString(36)}_${code}`;
+      recordedMatchIdRef.current = '';
+      setLastMatchRecap(null);
+      setActiveRoomCode(code);
+      setMyOnlineSeat(seat);
+      setRoomStatus(seat === 'p1' ? 'waiting' : 'playing');
+      setActiveChallengeId(challengeInfo?.id ?? null);
+      setChallengedFriendName(challengeInfo?.friendName ?? null);
+      setVoiceEnabled(Boolean(enableVoice));
+      setMicMode(enableVoice ? 'ptt' : 'muted');
+      setPttPressed(false);
+      const initialOnline = createInitialMatch(
+        matchConfig,
+        'online',
+        profile?.displayName || guestSession?.username || user?.displayName?.split(' ')[0] || 'Player 1',
+        seat === 'p1' ? 'Waiting for P2...' : 'Player 2',
+        aiDifficulty,
+        seat === 'p1' ? (activeCharmSpec?.id ?? null) : null,
+        seat === 'p1' ? (profile?.role ?? null) : null,
+        seat === 'p1' ? (activeFinalKoSpec?.id ?? null) : null,
+      );
+      if (seat === 'p2') {
+        if (activeCharmSpec?.id) {
+          initialOnline.activeCharms = {
+            p1: initialOnline.activeCharms?.p1 ?? null,
+            p2: activeCharmSpec.id,
+          };
+        }
+        if (activeFinalKoSpec?.id) {
+          initialOnline.activeFinalKos = {
+            p1: initialOnline.activeFinalKos?.p1 ?? null,
+            p2: activeFinalKoSpec.id,
+          };
+        }
+      }
+      gameStateRef.current = initialOnline;
+      setGameState(initialOnline);
+      setOnlineNotice('');
+      setOnlineOpen(false);
+      setFriendsOpen(false);
+      setProfileOpen(false);
+      setScreen('playing');
+    },
+    [
+      activeCharmSpec?.id,
+      activeFinalKoSpec?.id,
+      aiDifficulty,
+      clearTimers,
+      guestSession?.username,
+      matchConfig,
+      profile?.displayName,
+      profile?.role,
+      user?.displayName,
+    ],
+  );
+
+  // Real-time Firestore Friends & 1v1 Challenges subscriptions
+  const activeCloudUid = profile && isValidFriendUid(profile.uid) ? profile.uid : null;
+  useEffect(() => {
+    if (!activeCloudUid) {
+      setFriendships([]);
+      setFriendProfiles([]);
+      setIncomingChallenges([]);
+      setOutgoingChallenges([]);
+      return;
+    }
+    const unsubFriends = subscribeToFriendships(activeCloudUid, setFriendships);
+    const unsubIn = subscribeToIncomingChallenges(activeCloudUid, setIncomingChallenges);
+    const unsubOut = subscribeToOutgoingChallenges(activeCloudUid, setOutgoingChallenges);
+    return () => {
+      unsubFriends();
+      unsubIn();
+      unsubOut();
+    };
+  }, [activeCloudUid]);
+
+  useEffect(() => {
+    if (!activeCloudUid || friendships.length === 0) {
+      setFriendProfiles([]);
+      return;
+    }
+    const peerUids = friendships.map((f) => getFriendshipPeer(f, activeCloudUid).uid);
+    void fetchFriendProfilesByUids(peerUids).then(setFriendProfiles);
+  }, [activeCloudUid, friendships]);
+
+  // If friend declines an active outgoing 1v1 challenge while waiting, close waiting room cleanly
+  useEffect(() => {
+    if (!activeChallengeId || roomStatus !== 'waiting') return;
+    const matched = outgoingChallenges.find((c) => c.challengeId === activeChallengeId);
+    if (matched && matched.status === 'declined') {
+      const codeToCancel = matched.roomCode;
+      setActiveChallengeId(null);
+      setChallengedFriendName(null);
+      setActiveRoomCode(null);
+      setMyOnlineSeat(null);
+      setRoomStatus(null);
+      setScreen('title');
+      setAuthError(`${matched.toName} declined your 1v1 duel challenge.`);
+      void cancelWaitingRoom(codeToCancel).catch(() => {});
+    }
+  }, [activeChallengeId, outgoingChallenges, roomStatus]);
+
+  const pendingFriendActionsCount = useMemo(() => {
+    if (!activeCloudUid) return 0;
+    const now = Date.now();
+    const pendingReqs = friendships.filter(
+      (f) => f.status === 'pending' && f.recipientUid === activeCloudUid,
+    ).length;
+    const pendingDuels = incomingChallenges.filter((c) => isChallengeActionable(c, now)).length;
+    return pendingReqs + pendingDuels;
+  }, [activeCloudUid, friendships, incomingChallenges]);
+
+  const handleSendFriendRequest = useCallback(
+    async (target: PlayerProfile) => {
+      await sendFriendRequest(profile, target);
+    },
+    [profile],
+  );
+
+  const handleChallengeFriend = useCallback(
+    async (
+      friend: { uid: string; displayName: string; avatarId: AvatarId },
+      voiceOn = false,
+    ) => {
+      const res = await sendDuelChallenge(profile, friend, matchConfig, voiceOn);
+      enterOnlineRoomSession(res.roomCode, res.seat, voiceOn, {
+        id: res.challengeId,
+        friendName: friend.displayName,
+      });
+    },
+    [enterOnlineRoomSession, matchConfig, profile],
+  );
+
+  const handleAcceptChallenge = useCallback(
+    async (challenge: DuelChallengeRecord) => {
+      const res = await acceptDuelChallenge(challenge, profile);
+      enterOnlineRoomSession(res.code, res.seat, res.voiceEnabled);
+    },
+    [enterOnlineRoomSession, profile],
+  );
+
+  const handleDeclineChallenge = useCallback(
+    async (challenge: DuelChallengeRecord) => {
+      await declineDuelChallenge(challenge, profile);
+    },
+    [profile],
+  );
+
+  const handleCancelChallenge = useCallback(
+    async (challenge: DuelChallengeRecord) => {
+      await cancelDuelChallenge(challenge, profile);
+      if (activeChallengeId === challenge.challengeId) {
+        setActiveChallengeId(null);
+        setChallengedFriendName(null);
+      }
+    },
+    [activeChallengeId, profile],
+  );
 
   // Lifecycle & spatial sync for optional online Voice Chat
   useEffect(() => {
@@ -1179,6 +1376,7 @@ function ApexDiceApp() {
         !guideOpen &&
         !customOpen &&
         !onlineOpen &&
+        !friendsOpen &&
         !profileOpen &&
         !adminOpen &&
         !guestAuthOpen
@@ -1200,6 +1398,7 @@ function ApexDiceApp() {
         else if (guideOpen) setGuideOpen(false);
         else if (customOpen) setCustomOpen(false);
         else if (onlineOpen) setOnlineOpen(false);
+        else if (friendsOpen) setFriendsOpen(false);
         else if (profileOpen) setProfileOpen(false);
         else if (adminOpen) setAdminOpen(false);
         else if (offlineSandboxOpen) setOfflineSandboxOpen(false);
@@ -1225,6 +1424,7 @@ function ApexDiceApp() {
     canInteractP1,
     canInteractShop,
     customOpen,
+    friendsOpen,
     gameState.mode,
     gameState.phase,
     guestAuthOpen,
@@ -1252,7 +1452,16 @@ function ApexDiceApp() {
     setActiveClashOverlay(null);
     if (gameState.mode === 'online' && activeRoomCode) {
       if (roomStatus === 'waiting' && myOnlineSeat === 'p1') {
-        await cancelWaitingRoom(activeRoomCode).catch(() => {});
+        if (activeChallengeId) {
+          const ch = outgoingChallenges.find((c) => c.challengeId === activeChallengeId);
+          if (ch) {
+            await cancelDuelChallenge(ch, profile).catch(() => {});
+          } else {
+            await cancelWaitingRoom(activeRoomCode).catch(() => {});
+          }
+        } else {
+          await cancelWaitingRoom(activeRoomCode).catch(() => {});
+        }
       } else if (roomStatus === 'playing' && myOnlineSeat) {
         await forfeitOnlineRoom(activeRoomCode, myOnlineSeat).catch(() => {});
       }
@@ -1260,6 +1469,8 @@ function ApexDiceApp() {
     setActiveRoomCode(null);
     setMyOnlineSeat(null);
     setRoomStatus(null);
+    setActiveChallengeId(null);
+    setChallengedFriendName(null);
     setVoiceEnabled(false);
     setMicMode('muted');
     setPttPressed(false);
@@ -1364,6 +1575,11 @@ function ApexDiceApp() {
           onStartLocal={() => startMatch('local')}
           onStartDemo={() => startMatch('demo')}
           onOpenOnline={() => setOnlineOpen(true)}
+          onOpenFriends={() => {
+            setFriendsTab(pendingFriendActionsCount > 0 ? 'requests' : 'friends');
+            setFriendsOpen(true);
+          }}
+          pendingFriendActionsCount={pendingFriendActionsCount}
           onOpenCustom={() => setCustomOpen(true)}
           onOpenGuide={() => setGuideOpen(true)}
           onOpenAdmin={() => setAdminOpen(true)}
@@ -1564,6 +1780,7 @@ function ApexDiceApp() {
           {gameState.mode === 'online' && activeRoomCode && roomStatus === 'waiting' && (
             <WaitingLobbyBanner
               code={activeRoomCode}
+              challengedFriendName={challengedFriendName}
               onCancel={() => void handleLeaveArenaToTitle()}
             />
           )}
@@ -1945,6 +2162,9 @@ function ApexDiceApp() {
         onSelectCharm={handleSelectCharm}
         onSelectFinalKo={handleSelectFinalKo}
         onRefreshLeaderboard={handleRefreshLeaderboard}
+        friendships={friendships}
+        onSendFriendRequest={handleSendFriendRequest}
+        onChallengeFriend={(friend) => handleChallengeFriend(friend, false)}
       />
 
       <CustomMatchModal
@@ -1986,52 +2206,58 @@ function ApexDiceApp() {
         }}
         onSignOut={handleSignOut}
         onRoomEntered={(code, seat, enableVoice = false) => {
-          clearTimers();
-          setActiveClashOverlay(null);
-          lastAnimatedClashKeyRef.current = '';
-          matchSessionIdRef.current = `m_${Date.now().toString(36)}_${code}`;
-          recordedMatchIdRef.current = '';
-          setLastMatchRecap(null);
-          setActiveRoomCode(code);
-          setMyOnlineSeat(seat);
-          setRoomStatus(seat === 'p1' ? 'waiting' : 'playing');
-          setVoiceEnabled(Boolean(enableVoice));
-          setMicMode(enableVoice ? 'ptt' : 'muted');
-          setPttPressed(false);
-          const initialOnline = createInitialMatch(
-            matchConfig,
-            'online',
-            profile?.displayName || guestSession?.username || user?.displayName?.split(' ')[0] || 'Player 1',
-            seat === 'p1' ? 'Waiting for P2...' : 'Player 2',
-            aiDifficulty,
-            seat === 'p1' ? (activeCharmSpec?.id ?? null) : null,
-            seat === 'p1' ? (profile?.role ?? null) : null,
-            seat === 'p1' ? (activeFinalKoSpec?.id ?? null) : null,
-          );
-          if (seat === 'p2') {
-            if (activeCharmSpec?.id) {
-              initialOnline.activeCharms = {
-                p1: initialOnline.activeCharms?.p1 ?? null,
-                p2: activeCharmSpec.id,
-              };
-            }
-            if (activeFinalKoSpec?.id) {
-              initialOnline.activeFinalKos = {
-                p1: initialOnline.activeFinalKos?.p1 ?? null,
-                p2: activeFinalKoSpec.id,
-              };
-            }
-          }
-          gameStateRef.current = initialOnline;
-          setGameState(initialOnline);
-          setOnlineNotice('');
-          setOnlineOpen(false);
-          setScreen('playing');
+          enterOnlineRoomSession(code, seat, enableVoice);
         }}
         onOpenCustomSetup={() => {
           setOnlineOpen(false);
           setCustomOpen(true);
         }}
+        onOpenFriends={() => {
+          setOnlineOpen(false);
+          setFriendsTab(pendingFriendActionsCount > 0 ? 'requests' : 'friends');
+          setFriendsOpen(true);
+        }}
+      />
+
+      <FriendsModal
+        open={friendsOpen}
+        initialTab={friendsTab}
+        profile={profile}
+        friendships={friendships}
+        friendProfiles={friendProfiles}
+        incomingChallenges={incomingChallenges}
+        outgoingChallenges={outgoingChallenges}
+        config={matchConfig}
+        authBusy={authBusy}
+        isBanned={Boolean(profile?.isBanned)}
+        maintenanceMode={globalConfig.maintenanceMode}
+        isAdmin={isSupremeAdmin}
+        onClose={() => setFriendsOpen(false)}
+        onQuickGuestSignIn={handleGuestLogin}
+        onOpenGuestAuth={(mode = 'register') => {
+          setGuestAuthMode(mode);
+          setGuestAuthOpen(true);
+        }}
+        onGoogleLogin={() => handleGoogleLogin().catch(() => {})}
+        onSearchDuelists={fetchSearchableDuelists}
+        onSendFriendRequest={handleSendFriendRequest}
+        onAcceptFriendRequest={(rec) => respondToFriendRequest(rec, 'accepted', profile)}
+        onDeclineFriendRequest={(rec) => respondToFriendRequest(rec, 'declined', profile)}
+        onRemoveFriendship={(rec) => removeFriendship(rec, profile)}
+        onChallengeFriend={handleChallengeFriend}
+        onAcceptChallenge={handleAcceptChallenge}
+        onDeclineChallenge={handleDeclineChallenge}
+        onCancelChallenge={handleCancelChallenge}
+        onOpenCustomSetup={() => {
+          setFriendsOpen(false);
+          setCustomOpen(true);
+        }}
+      />
+
+      <IncomingChallengeBanner
+        challenges={incomingChallenges}
+        onAccept={handleAcceptChallenge}
+        onDecline={handleDeclineChallenge}
       />
 
       <GuestAuthModal

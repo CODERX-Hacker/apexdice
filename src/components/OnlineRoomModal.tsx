@@ -12,6 +12,7 @@ import {
   Mic,
   PlusCircle,
   RefreshCcw,
+  Swords,
   UserCheck,
   Wifi,
   Wrench,
@@ -54,6 +55,7 @@ interface OnlineRoomModalProps {
   onSignOut: () => Promise<void>;
   onRoomEntered: (code: string, seat: SeatId, enableVoice?: boolean) => void;
   onOpenCustomSetup: () => void;
+  onOpenFriends?: () => void;
 }
 
 export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
@@ -75,6 +77,7 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
   onSignOut,
   onRoomEntered,
   onOpenCustomSetup,
+  onOpenFriends,
 }) => {
   const [tab, setTab] = useState<'create' | 'join' | 'active'>(initialJoinCode ? 'join' : 'create');
   const [displayName, setDisplayName] = useState(
@@ -627,20 +630,33 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
             </div>
           )}
 
-          <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
-            <span>Tip: Share your room link to invite any friend.</span>
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard?.writeText(window.location.href).catch(() => {});
-                setCopiedHelp(true);
-                setTimeout(() => setCopiedHelp(false), 1600);
-              }}
-              className="inline-flex items-center gap-1 text-slate-700 hover:text-amber-700 font-semibold cursor-pointer"
-            >
-              {copiedHelp ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
-              {copiedHelp ? 'Copied URL' : 'Copy Game Link'}
-            </button>
+          <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+            <span>Tip: Share your room link or challenge a friend directly.</span>
+            <div className="flex items-center gap-3 shrink-0">
+              {onOpenFriends && (
+                <button
+                  type="button"
+                  data-testid="online-open-friends-btn"
+                  onClick={onOpenFriends}
+                  className="inline-flex items-center gap-1 text-amber-700 hover:text-amber-600 font-bold cursor-pointer"
+                >
+                  <Swords className="w-3.5 h-3.5" aria-hidden="true" />
+                  Friends &amp; 1v1
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(window.location.href).catch(() => {});
+                  setCopiedHelp(true);
+                  setTimeout(() => setCopiedHelp(false), 1600);
+                }}
+                className="inline-flex items-center gap-1 text-slate-700 hover:text-amber-700 font-semibold cursor-pointer"
+              >
+                {copiedHelp ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+                {copiedHelp ? 'Copied URL' : 'Copy Game Link'}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -650,10 +666,15 @@ export const OnlineRoomModal: React.FC<OnlineRoomModalProps> = ({
 
 interface WaitingLobbyBannerProps {
   code: string;
+  challengedFriendName?: string | null;
   onCancel: () => void;
 }
 
-export const WaitingLobbyBanner: React.FC<WaitingLobbyBannerProps> = ({ code, onCancel }) => {
+export const WaitingLobbyBanner: React.FC<WaitingLobbyBannerProps> = ({
+  code,
+  challengedFriendName = null,
+  onCancel,
+}) => {
   const [copied, setCopied] = useState(false);
 
   const copyInvite = () => {
@@ -673,7 +694,9 @@ export const WaitingLobbyBanner: React.FC<WaitingLobbyBannerProps> = ({ code, on
     <div className="rounded-xl bg-emerald-50 border-2 border-emerald-400 p-4 flex flex-wrap items-center justify-between gap-4">
       <div className="space-y-1">
         <div className="text-xs font-bold text-emerald-800">
-          Live Room Ready · Waiting for Player 2 to join
+          {challengedFriendName
+            ? `1v1 Challenge Sent to ${challengedFriendName} · Waiting for accept`
+            : 'Live Room Ready · Waiting for Player 2 to join'}
         </div>
         <div className="flex items-center gap-3">
           <span className="font-mono text-2xl font-extrabold tracking-[0.2em] text-slate-900">

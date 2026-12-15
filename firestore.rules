@@ -519,5 +519,198 @@ service cloud.firestore {
           );
       }
     }
+
+    match /friendships/{pairId} {
+      function isValidPairId(id) {
+        return id is string
+          && id.size() >= 3
+          && id.size() <= 260
+          && id.matches('^[a-zA-Z0-9_\\-]+__[a-zA-Z0-9_\\-]+$');
+      }
+
+      function isValidFriendship(data) {
+        return data.keys().hasAll([
+            'pairId', 'uidA', 'uidB', 'uids', 'nameA', 'nameB', 'avatarA', 'avatarB',
+            'requesterUid', 'recipientUid', 'status', 'createdAt', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'pairId', 'uidA', 'uidB', 'uids', 'nameA', 'nameB', 'avatarA', 'avatarB',
+            'requesterUid', 'recipientUid', 'status', 'createdAt', 'updatedAt'
+          ])
+          && isValidPairId(data.pairId)
+          && data.pairId == pairId
+          && isValidId(data.uidA)
+          && isValidId(data.uidB)
+          && data.uidA < data.uidB
+          && data.pairId == (data.uidA + '__' + data.uidB)
+          && data.uids is list
+          && data.uids.size() == 2
+          && data.uids[0] == data.uidA
+          && data.uids[1] == data.uidB
+          && data.nameA is string && data.nameA.size() >= 1 && data.nameA.size() <= 40
+          && data.nameB is string && data.nameB.size() >= 1 && data.nameB.size() <= 40
+          && data.avatarA in ['crown', 'sword', 'shield', 'flame', 'dice', 'phoenix', 'titan', 'wolf', 'cyber', 'sovereign']
+          && data.avatarB in ['crown', 'sword', 'shield', 'flame', 'dice', 'phoenix', 'titan', 'wolf', 'cyber', 'sovereign']
+          && data.requesterUid in [data.uidA, data.uidB]
+          && data.recipientUid in [data.uidA, data.uidB]
+          && data.requesterUid != data.recipientUid
+          && data.status in ['pending', 'accepted', 'declined']
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp;
+      }
+
+      allow get: if isValidPairId(pairId) && (
+        resource == null
+        || isAdmin()
+        || (isSignedIn() && request.auth.uid == resource.data.uidA)
+        || (isSignedIn() && request.auth.uid == resource.data.uidB)
+        || isValidGuestUid(resource.data.uidA)
+        || isValidGuestUid(resource.data.uidB)
+      );
+
+      allow list: if isAdmin()
+        || (isSignedIn() && request.auth.uid == resource.data.uidA)
+        || (isSignedIn() && request.auth.uid == resource.data.uidB)
+        || isValidGuestUid(resource.data.uidA)
+        || isValidGuestUid(resource.data.uidB);
+
+      allow create: if isValidPairId(pairId)
+        && !exists(/databases/$(database)/documents/friendships/$(pairId))
+        && isValidFriendship(request.resource.data)
+        && isActorUid(request.resource.data.requesterUid)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isValidPairId(pairId)
+        && isValidFriendship(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            request.resource.data.pairId == resource.data.pairId
+            && request.resource.data.uidA == resource.data.uidA
+            && request.resource.data.uidB == resource.data.uidB
+            && request.resource.data.uids == resource.data.uids
+            && request.resource.data.createdAt == resource.data.createdAt
+            && request.resource.data.updatedAt == request.time
+            && (
+              (
+                resource.data.status == 'pending'
+                && isActorUid(resource.data.recipientUid)
+                && request.resource.data.requesterUid == resource.data.requesterUid
+                && request.resource.data.recipientUid == resource.data.recipientUid
+                && request.resource.data.status in ['accepted', 'declined']
+              )
+              || (
+                resource.data.status == 'declined'
+                && isActorUid(request.resource.data.requesterUid)
+                && request.resource.data.requesterUid in resource.data.uids
+                && request.resource.data.recipientUid in resource.data.uids
+                && request.resource.data.status == 'pending'
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidPairId(pairId)
+        && resource != null
+        && (
+          isAdmin()
+          || isActorUid(resource.data.uidA)
+          || isActorUid(resource.data.uidB)
+        );
+    }
+
+    match /duelChallenges/{challengeId} {
+      function isValidDuelChallenge(data) {
+        return data.keys().hasAll([
+            'challengeId', 'fromUid', 'fromName', 'fromAvatarId',
+            'toUid', 'toName', 'toAvatarId', 'participantUids',
+            'roomCode', 'status', 'rulesetSummary', 'voiceEnabled',
+            'expiresAtMs', 'createdAt', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'challengeId', 'fromUid', 'fromName', 'fromAvatarId',
+            'toUid', 'toName', 'toAvatarId', 'participantUids',
+            'roomCode', 'status', 'rulesetSummary', 'voiceEnabled',
+            'expiresAtMs', 'createdAt', 'updatedAt'
+          ])
+          && isValidId(data.challengeId)
+          && data.challengeId == challengeId
+          && data.challengeId.size() <= 64
+          && isValidId(data.fromUid)
+          && isValidId(data.toUid)
+          && data.fromUid != data.toUid
+          && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 40
+          && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 40
+          && data.fromAvatarId in ['crown', 'sword', 'shield', 'flame', 'dice', 'phoenix', 'titan', 'wolf', 'cyber', 'sovereign']
+          && data.toAvatarId in ['crown', 'sword', 'shield', 'flame', 'dice', 'phoenix', 'titan', 'wolf', 'cyber', 'sovereign']
+          && data.participantUids is list
+          && data.participantUids.size() == 2
+          && data.participantUids[0] == data.fromUid
+          && data.participantUids[1] == data.toUid
+          && isValidRoomCode(data.roomCode)
+          && data.status in ['pending', 'accepted', 'declined', 'cancelled', 'expired']
+          && data.rulesetSummary is string && data.rulesetSummary.size() >= 1 && data.rulesetSummary.size() <= 160
+          && data.voiceEnabled is bool
+          && data.expiresAtMs is number && data.expiresAtMs >= 0
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp;
+      }
+
+      allow get: if isValidId(challengeId) && (
+        resource == null
+        || isAdmin()
+        || (isSignedIn() && (request.auth.uid == resource.data.fromUid || request.auth.uid == resource.data.toUid))
+        || isValidGuestUid(resource.data.fromUid)
+        || isValidGuestUid(resource.data.toUid)
+      );
+
+      allow list: if isAdmin()
+        || (isSignedIn() && (request.auth.uid == resource.data.fromUid || request.auth.uid == resource.data.toUid))
+        || isValidGuestUid(resource.data.fromUid)
+        || isValidGuestUid(resource.data.toUid);
+
+      allow create: if isValidId(challengeId)
+        && !exists(/databases/$(database)/documents/duelChallenges/$(challengeId))
+        && isValidDuelChallenge(request.resource.data)
+        && isActorUid(request.resource.data.fromUid)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isValidId(challengeId)
+        && isValidDuelChallenge(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            resource.data.status == 'pending'
+            && request.resource.data.challengeId == resource.data.challengeId
+            && request.resource.data.fromUid == resource.data.fromUid
+            && request.resource.data.toUid == resource.data.toUid
+            && request.resource.data.participantUids == resource.data.participantUids
+            && request.resource.data.roomCode == resource.data.roomCode
+            && request.resource.data.createdAt == resource.data.createdAt
+            && request.resource.data.updatedAt == request.time
+            && (
+              (
+                isActorUid(resource.data.toUid)
+                && request.resource.data.status in ['accepted', 'declined']
+              )
+              || (
+                isActorUid(resource.data.fromUid)
+                && request.resource.data.status in ['cancelled', 'expired']
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(challengeId)
+        && resource != null
+        && (
+          isAdmin()
+          || (isActorUid(resource.data.fromUid) && resource.data.status != 'accepted')
+        );
+    }
   }
 }
