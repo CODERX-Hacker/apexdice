@@ -24,7 +24,9 @@ export function estimateAttackPower(
   if (lv.respinLowest) avgPerDie += 0.7 / Math.max(1, lv.diceCount);
 
   let expectedDamage = lv.diceCount * avgPerDie + lv.flatBonus;
-  if (lv.respinOnMax) {
+  if (spec.attackClass === 'Crit') {
+    expectedDamage += 1.0;
+  } else if (lv.respinOnMax) {
     const triggerChance = 1 - Math.pow((lv.respinOnMax - 1) / sides, lv.diceCount);
     expectedDamage += triggerChance * avgPerDie;
   }

@@ -299,7 +299,7 @@ test('triangular shop roll 6 spins, post-KO shop loop, and single-action AI sele
 
   const rollCheck = resolveAttackRoll('p1', '3.1', 1, sequenceRng([0.5]));
   assert.equal(rollCheck.dieSides, 6);
-  assert.equal(rollCheck.rawDamage, 8);
+  assert.equal(rollCheck.rawDamage, 9);
 
   const demo = createInitialMatch(DEFAULT_MATCH_CONFIG, 'demo');
   assert.ok(getCoachAdvice(demo).doTip.includes('Toss Coin'));
@@ -332,22 +332,22 @@ test('turn-wise clash_roll rolls 1, 2, or 3 dice matching chosen action and igno
   const ignored = rollPlayerClashDice(state, 'p2', sequenceRng([0.5]));
   assert.equal(ignored, state);
 
-  // P1 rolls 3 stepped dice (caps 6, 5, 4): [0.75, 0.75, 0.99] -> [5, 4, 4] = 13
+  // P1 rolls 3 stepped dice (caps 6, 5, 4): [0.75, 0.75, 0.99] -> [5, 4, 4] + 3 (4.2 Lv.1) = 16
   state = rollPlayerClashDice(state, 'p1', sequenceRng([0.75, 0.75, 0.99]));
   assert.equal(state.phase, 'clash_roll');
   assert.equal(state.clashRollSeat, 'p2');
   assert.deepEqual(state.clashRolls.p1?.baseDice, [5, 4, 4]);
-  assert.equal(state.clashRolls.p1?.rawDamage, 13);
+  assert.equal(state.clashRolls.p1?.rawDamage, 16);
   assert.equal(state.clashRolls.p2, null);
 
-  // P2 rolls 2 stepped dice (caps 6, 5): [0.2, 0.2] -> [2, 2] = 4
+  // P2 rolls 2 stepped dice (caps 6, 5): [0.2, 0.2] + Crit spin 0.2 (miss) -> [2, 2] = 4
   state = rollPlayerClashDice(state, 'p2', sequenceRng([0.2, 0.2]));
   assert.equal(state.phase, 'clash_result');
   assert.deepEqual(state.clashRolls.p2?.baseDice, [2, 2]);
   assert.equal(state.clashRolls.p2?.rawDamage, 4);
   assert.equal(state.lastClash?.winnerSeat, 'p1');
-  assert.equal(state.lastClash?.damageDealt, 13);
-  assert.equal(state.players.p2.hp, 27);
+  assert.equal(state.lastClash?.damageDealt, 16);
+  assert.equal(state.players.p2.hp, 24);
 });
 
 test('stepped multi-dice caps: 1D max 6, 2D max 6 then 5, 3D max 6 then 5 then 4 (including re-spins & bonus dice)', () => {
@@ -367,21 +367,38 @@ test('stepped multi-dice caps: 1D max 6, 2D max 6 then 5, 3D max 6 then 5 then 4
 
   const r2 = resolveAttackRoll('p1', '2.2', 1, () => 0.9999);
   assert.deepEqual(r2.baseDice, [6, 5]);
-  assert.equal(r2.rawDamage, 11);
+  assert.equal(r2.critSpinRoll, 6);
+  assert.equal(r2.critHit, true);
+  assert.equal(r2.rawDamage, 17);
+
+  const r2NoCrit = resolveAttackRoll('p1', '2.2', 1, sequenceRng([0.9999, 0.9999, 0.0]));
+  assert.deepEqual(r2NoCrit.baseDice, [6, 5]);
+  assert.equal(r2NoCrit.critHit, false);
+  assert.equal(r2NoCrit.rawDamage, 11);
 
   const r3 = resolveAttackRoll('p1', '4.2', 1, () => 0.9999);
   assert.deepEqual(r3.baseDice, [6, 5, 4]);
-  assert.equal(r3.rawDamage, 15);
+  assert.equal(r3.rawDamage, 18);
 
-  // 2D skill with respinOnMax (4.3 Dragon Smash): bonus die caps at 4
+  // 2D skill with respinOnMax (4.3 Titan Bastion): bonus die caps at 4
   const rBonus = resolveAttackRoll('p1', '4.3', 1, () => 0.9999);
   assert.deepEqual(rBonus.baseDice, [6, 5]);
   assert.deepEqual(rBonus.bonusDice, [4]);
 
-  // 1D skill with respinOnMax (1.3 Lucky Strike): bonus die caps at 6
-  const r1Bonus = resolveAttackRoll('p1', '1.3', 1, () => 0.9999);
-  assert.deepEqual(r1Bonus.baseDice, [6]);
-  assert.deepEqual(r1Bonus.bonusDice, [6]);
+  // 1D Crit skill (1.3 Precision Strike): extra D6 Crit spin joins on 6, ignored on 1–5
+  const r1CritHit = resolveAttackRoll('p1', '1.3', 1, () => 0.9999);
+  assert.deepEqual(r1CritHit.baseDice, [6]);
+  assert.equal(r1CritHit.critSpinRoll, 6);
+  assert.equal(r1CritHit.critHit, true);
+  assert.deepEqual(r1CritHit.bonusDice, [6]);
+  assert.equal(r1CritHit.rawDamage, 12);
+
+  const r1CritMiss = resolveAttackRoll('p1', '1.3', 1, sequenceRng([0.9999, 0.5]));
+  assert.deepEqual(r1CritMiss.baseDice, [6]);
+  assert.equal(r1CritMiss.critSpinRoll, 4);
+  assert.equal(r1CritMiss.critHit, false);
+  assert.deepEqual(r1CritMiss.bonusDice, []);
+  assert.equal(r1CritMiss.rawDamage, 6);
 
   // 2D skill with respinLowest (3.3 Savage Twin): re-spun die respects its slot cap
   const rRespin = resolveAttackRoll('p1', '3.3', 1, sequenceRng([0.99, 0.0, 0.99]));
@@ -413,62 +430,62 @@ test('all 20 skills are balanced across Attack (sword), Block (shield), and Heal
   assert.ok(heals.length >= 4, 'At least 4 heal potion + shield skills');
   assert.equal(swords.length + shields.length + heals.length, 20);
 
-  // Case 1: Attack <= Shield (margin 2) with Counter shield (2.3 Tower Shield) -> Blocked + Counter riposte!
+  // Case 1: Attack <= Shield (margin 2) with Counter shield (2.3 Tower Shield) -> Blocked + Counter riposte (3 DMG on margin 2)!
   let sBlock = enterBattleReady(40);
   sBlock.players.p2.attacks.push({ code: '2.3', level: 1 }); // 2.3 Tower Shield: Counter, 1D6 + 2 Block
   sBlock.players.p2.activeSkills = ['0.0', '2.3'];
   sBlock = selectPlayerAttack(sBlock, 'p1', '0.0'); // 1D6 Sword
   sBlock = selectPlayerAttack(sBlock, 'p2', '2.3');
-  // P1 rolls 4 (0.55 -> 4), P2 rolls 4 (0.55 -> 4+2=6 Shield) -> 4 <= 6 (margin 2) -> BLOCKED + Counter 2 DMG to P1!
+  // P1 rolls 4 (0.55 -> 4), P2 rolls 4 (0.55 -> 4+2=6 Shield) -> 4 <= 6 (margin 2) -> BLOCKED + Counter 3 DMG to P1!
   sBlock = resolveSimultaneousClash(sBlock, sequenceRng([0.55, 0.55]));
   assert.equal(sBlock.lastClash?.shieldOutcome, 'blocked');
   assert.equal(sBlock.lastClash?.shieldDefenderSeat, 'p2');
   assert.equal(sBlock.lastClash?.damageDealt, 0);
   assert.equal(sBlock.lastClash?.damageBlocked, 4);
-  assert.equal(sBlock.lastClash?.counterDamageDealt, 2);
+  assert.equal(sBlock.lastClash?.counterDamageDealt, 3);
   assert.equal(sBlock.lastClash?.classTriggered, 'Counter');
   assert.equal(sBlock.players.p2.hp, 40);
-  assert.equal(sBlock.players.p1.hp, 38);
+  assert.equal(sBlock.players.p1.hp, 37);
   assert.equal(sBlock.lastClash?.p2Hands.shieldCount, 1);
   assert.equal(sBlock.lastClash?.p2Hands.swordCount, 0);
   assert.equal(sBlock.lastClash?.p2Hands.healCount, 0);
 
   // Case 2: Overwhelm Sword (4.1 Titan Hammer) > Shield -> Penetrated + +2 Overwhelm breach bonus!
   let sPierce = enterBattleReady(40);
-  sPierce.players.p1.attacks.push({ code: '4.1', level: 1 }); // 4.1 Titan Hammer: Overwhelm, 2D (6·5) + 4
+  sPierce.players.p1.attacks.push({ code: '4.1', level: 1 }); // 4.1 Titan Hammer: Overwhelm, 2D (6·5) + 5
   sPierce.players.p1.activeSkills = ['0.0', '4.1'];
   sPierce.players.p2.attacks.push({ code: '1.2', level: 1 }); // 1.2 Iron Buckler: 1D6 Block (re-spin 1)
   sPierce.players.p2.activeSkills = ['0.0', '1.2'];
   sPierce = selectPlayerAttack(sPierce, 'p1', '4.1');
   sPierce = selectPlayerAttack(sPierce, 'p2', '1.2');
-  // P1 rolls max [6, 5] + 4 = 15 Attack; P2 rolls [3] -> 15 - 3 = 12 + 2 (Overwhelm) = 14 DMG!
+  // P1 rolls max [6, 5] + 5 = 16 Attack; P2 rolls [3] -> 16 - 3 = 13 + 2 (Overwhelm) = 15 DMG!
   sPierce = resolveSimultaneousClash(sPierce, sequenceRng([0.99, 0.99, 0.4]));
-  assert.equal(sPierce.lastClash?.p1Roll.rawDamage, 15);
+  assert.equal(sPierce.lastClash?.p1Roll.rawDamage, 16);
   assert.equal(sPierce.lastClash?.p2Roll.rawDamage, 3);
   assert.equal(sPierce.lastClash?.shieldOutcome, 'penetrated');
   assert.equal(sPierce.lastClash?.shieldDefenderSeat, 'p2');
   assert.equal(sPierce.lastClash?.damageBlocked, 3);
-  assert.equal(sPierce.lastClash?.damageDealt, 14);
+  assert.equal(sPierce.lastClash?.damageDealt, 15);
   assert.equal(sPierce.lastClash?.classTriggered, 'Overwhelm');
-  assert.equal(sPierce.players.p2.hp, 26);
+  assert.equal(sPierce.players.p2.hp, 25);
 
   // Case 3: Heavy hit (>5 DMG) piercing a Heal skill (1.4 Vital Potion) MUST cancel healing completely (0 HP healed!)
   let sHealPierce = enterBattleReady(30);
   sHealPierce.players.p2.hp = 15;
-  sHealPierce.players.p1.attacks.push({ code: '4.1', level: 1 }); // Overwhelm, 15 Attack on max
+  sHealPierce.players.p1.attacks.push({ code: '4.1', level: 1 }); // Overwhelm, 16 Attack on max
   sHealPierce.players.p1.activeSkills = ['0.0', '4.1'];
   sHealPierce.players.p2.attacks.push({ code: '1.4', level: 1 }); // Vital Potion: 1D6 Shield + Clean Block Heal +3
   sHealPierce.players.p2.activeSkills = ['0.0', '1.4'];
   sHealPierce = selectPlayerAttack(sHealPierce, 'p1', '4.1');
   sHealPierce = selectPlayerAttack(sHealPierce, 'p2', '1.4');
-  // P1 = 15, P2 Shield = 5 -> 15 - 5 + 2 (Overwhelm) = 12 DMG (>5 DMG) -> 0 HP healed -> P2 ends at 3 HP
+  // P1 = 16, P2 Shield = 5 -> 16 - 5 + 2 (Overwhelm) = 13 DMG (>5 DMG) -> 0 HP healed -> P2 ends at 2 HP
   sHealPierce = resolveSimultaneousClash(sHealPierce, sequenceRng([0.99, 0.99, 0.7]));
   assert.equal(sHealPierce.lastClash?.p2Hands.healCount, 1);
   assert.equal(sHealPierce.lastClash?.p2Hands.shieldCount, 1);
   assert.equal(sHealPierce.lastClash?.p2Hands.healedAmount, 0, 'Taking >5 DMG must cancel healing');
   assert.equal(sHealPierce.lastClash?.shieldOutcome, 'penetrated');
-  assert.equal(sHealPierce.lastClash?.damageDealt, 12);
-  assert.equal(sHealPierce.players.p2.hp, 3);
+  assert.equal(sHealPierce.lastClash?.damageDealt, 13);
+  assert.equal(sHealPierce.players.p2.hp, 2);
   assert.ok(sHealPierce.lastClash?.summary.includes('>5 DMG'));
 });
 
@@ -539,19 +556,34 @@ test('conditional Heal rules: impossible on >5 DMG or penetration, 0 on tight bl
   assert.equal(sStandoff.lastClash?.p1Hands.healedAmount, 0);
   assert.equal(sStandoff.players.p1.hp, 15);
 
-  // Crit class (1.3 Precision Strike) rolling natural 6 triggers +3 Crit bonus DMG
+  // Crit class (1.3 Precision Strike): extra D6 Crit spin joins on 6 (+6 DMG), ignored on 1–5
   let sCrit = enterBattleReady(40);
   sCrit.players.p1.attacks.push({ code: '1.3', level: 1 });
   sCrit.players.p1.activeSkills = ['0.0', '1.3'];
   sCrit = selectPlayerAttack(sCrit, 'p1', '1.3');
   sCrit = selectPlayerAttack(sCrit, 'p2', '0.0');
-  // P1 base 6 (0.99) + bonus die 2 (0.2) = 8 rawDamage; P2 rolls 1 (0.0) -> +3 Crit = 11 DMG!
-  sCrit = resolveSimultaneousClash(sCrit, sequenceRng([0.99, 0.2, 0.0]));
+  // P1 base 6 (0.99) + Crit Spin 6 (0.99) = 12 rawDamage; P2 rolls 1 (0.0) -> 12 DMG!
+  sCrit = resolveSimultaneousClash(sCrit, sequenceRng([0.99, 0.99, 0.0]));
+  assert.equal(sCrit.lastClash?.p1Roll.critSpinRoll, 6);
+  assert.equal(sCrit.lastClash?.p1Roll.critHit, true);
   assert.equal(sCrit.lastClash?.classTriggered, 'Crit');
-  assert.equal(sCrit.lastClash?.damageDealt, 11);
-  assert.equal(sCrit.players.p2.hp, 29);
+  assert.equal(sCrit.lastClash?.damageDealt, 12);
+  assert.equal(sCrit.players.p2.hp, 28);
 
-  // Overwhelm tight block chip (2.1 Heavy Cross vs 2.3 Tower Shield: 4 vs 5, margin 1 -> 2 chip DMG)
+  let sCritMiss = enterBattleReady(40);
+  sCritMiss.players.p1.attacks.push({ code: '1.3', level: 1 });
+  sCritMiss.players.p1.activeSkills = ['0.0', '1.3'];
+  sCritMiss = selectPlayerAttack(sCritMiss, 'p1', '1.3');
+  sCritMiss = selectPlayerAttack(sCritMiss, 'p2', '0.0');
+  // P1 base 6 (0.99) + Crit Spin 2 (0.2 -> ignored!) = 6 rawDamage; P2 rolls 1 (0.0) -> 6 DMG (no Crit)
+  sCritMiss = resolveSimultaneousClash(sCritMiss, sequenceRng([0.99, 0.2, 0.0]));
+  assert.equal(sCritMiss.lastClash?.p1Roll.critSpinRoll, 2);
+  assert.equal(sCritMiss.lastClash?.p1Roll.critHit, false);
+  assert.deepEqual(sCritMiss.lastClash?.p1Roll.bonusDice, []);
+  assert.equal(sCritMiss.lastClash?.damageDealt, 6);
+  assert.equal(sCritMiss.players.p2.hp, 34);
+
+  // Overwhelm tight block chip (2.1 Heavy Cross vs 2.3 Tower Shield: 4 vs 5, margin 1 -> 2 chip DMG + 2 Counter DMG!)
   let sChip = enterBattleReady(40);
   sChip.players.p1.attacks.push({ code: '2.1', level: 1 }); // Overwhelm, 1D6 + 2
   sChip.players.p1.activeSkills = ['0.0', '2.1'];
@@ -559,12 +591,14 @@ test('conditional Heal rules: impossible on >5 DMG or penetration, 0 on tight bl
   sChip.players.p2.activeSkills = ['0.0', '2.3'];
   sChip = selectPlayerAttack(sChip, 'p1', '2.1');
   sChip = selectPlayerAttack(sChip, 'p2', '2.3');
-  // P1 rolls 2 + 2 = 4; P2 rolls 3 + 2 = 5 -> tight block (margin 1) -> Overwhelm chips 2 DMG!
+  // P1 rolls 2 + 2 = 4; P2 rolls 3 + 2 = 5 -> tight block (margin 1) -> Overwhelm chips 2 DMG + Counter ripostes 2 DMG!
   sChip = resolveSimultaneousClash(sChip, sequenceRng([0.2, 0.4]));
   assert.equal(sChip.lastClash?.shieldOutcome, 'blocked');
   assert.equal(sChip.lastClash?.classTriggered, 'Overwhelm');
   assert.equal(sChip.lastClash?.damageDealt, 2);
+  assert.equal(sChip.lastClash?.counterDamageDealt, 2);
   assert.equal(sChip.players.p2.hp, 38);
+  assert.equal(sChip.players.p1.hp, 38);
 });
 
 test('weighted shop spins make Tier 3-4 strong moves rare while Lucky Clover boosts luck', () => {
@@ -692,6 +726,126 @@ test('Final KO direction & finisher resolver: right killed -> left performs, lef
   });
   assert.ok(typeof fallbackKo === 'string' && fallbackKo.length > 0);
 });
+
+test('Crit extra D6 spin across all 4 Crit skills (1.3, 2.2, 2.4, 3.5), Counter 2–4 DMG on every block, and Overwhelm ties', () => {
+  // 1. All 4 Crit moves add +6 iff extra Crit D6 spin lands on 6
+  for (const code of ['1.3', '2.2', '2.4', '3.5']) {
+    const hit = resolveAttackRoll('p1', code, 1, () => 0.9999);
+    assert.equal(hit.critSpinRoll, 6, `${code} must spin 6`);
+    assert.equal(hit.critHit, true, `${code} must mark critHit=true on 6`);
+    assert.deepEqual(hit.bonusDice, [6], `${code} must include [6] in bonusDice`);
+
+    const missRng = code === '1.3'
+      ? sequenceRng([0.9999, 0.0])
+      : sequenceRng([0.9999, 0.9999, 0.0]);
+    const miss = resolveAttackRoll('p1', code, 1, missRng);
+    assert.equal(miss.critHit, false, `${code} must ignore Crit spin != 6`);
+    assert.deepEqual(miss.bonusDice, [], `${code} must not add bonusDice on Crit miss`);
+  }
+
+  // 2. Counter shield deals 2 / 3 / 4 DMG on any blocked Sword based on margin (0-1 -> 2, 2-3 -> 3, 4+ -> 4)
+  let sMargin0 = enterBattleReady(40);
+  sMargin0.players.p2.attacks.push({ code: '1.2', level: 1 }); // 1D6 Counter Shield
+  sMargin0.players.p2.activeSkills = ['0.0', '1.2'];
+  sMargin0 = selectPlayerAttack(sMargin0, 'p1', '0.0');
+  sMargin0 = selectPlayerAttack(sMargin0, 'p2', '1.2');
+  // P1 rolls 4, P2 rolls 4 -> margin 0 -> 2 Counter DMG
+  sMargin0 = resolveSimultaneousClash(sMargin0, sequenceRng([0.55, 0.55]));
+  assert.equal(sMargin0.lastClash?.counterDamageDealt, 2);
+  assert.equal(sMargin0.players.p1.hp, 38);
+  assert.equal(sMargin0.seatStats?.p2.damageDealt, 2);
+
+  let sMargin4 = enterBattleReady(40);
+  sMargin4.players.p2.attacks.push({ code: '2.3', level: 1 }); // 1D6+2 Counter Shield
+  sMargin4.players.p2.activeSkills = ['0.0', '2.3'];
+  sMargin4 = selectPlayerAttack(sMargin4, 'p1', '0.0');
+  sMargin4 = selectPlayerAttack(sMargin4, 'p2', '2.3');
+  // P1 rolls 2, P2 rolls 4+2=6 -> margin 4 -> 4 Counter DMG!
+  sMargin4 = resolveSimultaneousClash(sMargin4, sequenceRng([0.2, 0.55]));
+  assert.equal(sMargin4.lastClash?.counterDamageDealt, 4);
+  assert.equal(sMargin4.players.p1.hp, 36);
+
+  // 3. Overwhelm Sword vs Sword exact tie (diff === 0): single deals 2 DMG; double deals 2 DMG to BOTH
+  let sSingleTie = enterBattleReady(40);
+  sSingleTie.players.p1.attacks.push({ code: '2.1', level: 1 }); // Overwhelm 1D6 + 2
+  sSingleTie.players.p1.activeSkills = ['0.0', '2.1'];
+  sSingleTie = selectPlayerAttack(sSingleTie, 'p1', '2.1');
+  sSingleTie = selectPlayerAttack(sSingleTie, 'p2', '0.0');
+  // P1 rolls 2+2=4, P2 rolls 4 (0.55) -> exact tie -> Overwhelm deals 2 DMG to P2!
+  sSingleTie = resolveSimultaneousClash(sSingleTie, sequenceRng([0.2, 0.55]));
+  assert.equal(sSingleTie.lastClash?.winnerSeat, 'tie');
+  assert.equal(sSingleTie.lastClash?.classTriggered, 'Overwhelm');
+  assert.equal(sSingleTie.lastClash?.damageDealt, 2);
+  assert.equal(sSingleTie.players.p1.hp, 40);
+  assert.equal(sSingleTie.players.p2.hp, 38);
+
+  let sDoubleTie = enterBattleReady(40);
+  sDoubleTie.players.p1.attacks.push({ code: '2.1', level: 1 });
+  sDoubleTie.players.p1.activeSkills = ['0.0', '2.1'];
+  sDoubleTie.players.p2.attacks.push({ code: '2.1', level: 1 });
+  sDoubleTie.players.p2.activeSkills = ['0.0', '2.1'];
+  sDoubleTie = selectPlayerAttack(sDoubleTie, 'p1', '2.1');
+  sDoubleTie = selectPlayerAttack(sDoubleTie, 'p2', '2.1');
+  // Both roll 3+2=5 -> Double Overwhelm tie -> Both lose 2 HP!
+  sDoubleTie = resolveSimultaneousClash(sDoubleTie, sequenceRng([0.4, 0.4]));
+  assert.equal(sDoubleTie.lastClash?.classTriggered, 'Overwhelm');
+  assert.equal(sDoubleTie.players.p1.hp, 38);
+  assert.equal(sDoubleTie.players.p2.hp, 38);
+  assert.equal(sDoubleTie.seatStats?.p1.damageDealt, 2);
+  assert.equal(sDoubleTie.seatStats?.p2.damageDealt, 2);
+
+  // 4. Custom combatRules & initialModifier ('fortified')
+  const customMatch = createInitialMatch(
+    {
+      ...DEFAULT_MATCH_CONFIG,
+      maxHealth: 30,
+      initialModifier: 'fortified',
+      combatRules: { overwhelmChipDamage: 3, counterMinDamage: 1, counterMaxDamage: 5 },
+    },
+    'ai',
+  );
+  assert.equal(customMatch.players.p1.maxHp, 35);
+  assert.equal(customMatch.players.p2.hp, 35);
+  assert.equal(customMatch.config.combatRules?.overwhelmChipDamage, 3);
+});
+
+test('catalog up-and-down balance maintains strict T1 < T2 < T3 < T4 and Lv.1 < Lv.2 progression', () => {
+  const avgPower = (code: string, level: 1 | 2): number => {
+    const spec = catalog.getAttackSpec(code);
+    const lv = spec.levels[level - 1];
+    const maxes = getDiceMaxCaps(lv.diceCount);
+    const diceEv = maxes.reduce((s, m) => s + (m + 1) / 2, 0);
+    const critEv = spec.attackClass === 'Crit' ? 1 : 0; // 1/6 * 6 = 1.0
+    const respinEv = lv.respinOnMax ? 1.0 : 0;
+    return diceEv + lv.flatBonus + critEv + respinEv + (lv.healFlat ?? 0) * 0.25 + (lv.pairBonus ?? 0) * 0.16;
+  };
+
+  for (const spec of ATTACK_CATALOG) {
+    const ev1 = avgPower(spec.code, 1);
+    const ev2 = avgPower(spec.code, 2);
+    assert.ok(ev2 > ev1, `${spec.code} Lv.2 (${ev2}) must exceed Lv.1 (${ev1})`);
+  }
+
+  // Strike progression: 1.1 < 2.1 < 3.1 < 4.1
+  assert.ok(avgPower('1.1', 1) < avgPower('2.1', 1));
+  assert.ok(avgPower('2.1', 1) < avgPower('3.1', 1));
+  assert.ok(avgPower('3.1', 1) < avgPower('4.1', 1));
+
+  // Crit/Combo progression: 1.3 < 2.2 < 3.5
+  assert.ok(avgPower('1.3', 1) < avgPower('2.2', 1));
+  assert.ok(avgPower('2.2', 1) < avgPower('3.5', 1));
+
+  // Shield Block progression: 1.2 < 2.3 < 3.2 < 4.3
+  assert.ok(avgPower('1.2', 1) < avgPower('2.3', 1));
+  assert.ok(avgPower('2.3', 1) < avgPower('3.2', 1));
+  assert.ok(avgPower('3.2', 1) < avgPower('4.3', 1));
+
+  // Heal progression: 1.4 < 2.5 < 3.4 < 4.4
+  assert.ok(avgPower('1.4', 1) < avgPower('2.5', 1));
+  assert.ok(avgPower('2.5', 1) < avgPower('3.4', 1));
+  assert.ok(avgPower('3.4', 1) < avgPower('4.4', 1));
+});
+
 
 
 

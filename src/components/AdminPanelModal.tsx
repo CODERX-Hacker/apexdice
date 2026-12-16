@@ -26,13 +26,18 @@ import {
   X,
 } from 'lucide-react';
 import { verifyAdminGateCredentials } from '../game/adminGate';
+import { ROUND_MODIFIERS } from '../game/catalog';
 import {
   ADMIN_EMAIL,
+  ANNOUNCEMENT_STYLE_SPECS,
+  AnnouncementStyle,
+  ARENA_THEME_PRESETS,
   ArenaGlobalConfig,
   AVATAR_OPTIONS,
   AvatarId,
   buildMaxedProfileStats,
   CHARM_CATALOG,
+  DEFAULT_ARENA_GLOBAL_CONFIG,
   FINAL_KO_CATALOG,
   formatKdRatio,
   GAME_ROLES,
@@ -47,6 +52,7 @@ import {
   sanitizeArenaGlobalConfig,
   TITLE_TAGS,
 } from '../game/profileStats';
+import { RoundModifierId } from '../game/types';
 import {
   deletePlayerProfileAdmin,
   fetchAllFirebaseProfilesAdmin,
@@ -1453,190 +1459,465 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               {tab === 'settings' && (
                 <form
                   onSubmit={(e) => void handleSaveConfig(e)}
-                  className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5 space-y-4 max-w-2xl"
+                  data-testid="admin-global-customization-studio"
+                  className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5 space-y-5 max-w-3xl"
                 >
-                  <div className="flex items-center gap-2 font-display font-bold text-base text-slate-900">
-                    <Crown className="w-4 h-4 text-amber-600" />
-                    Global Arena Controls
-                  </div>
-
-                  <label className="block space-y-1 text-xs">
-                    <span className="font-semibold text-slate-700">
-                      Global Announcement Banner (shown on Title Screen)
-                    </span>
-                    <input
-                      type="text"
-                      maxLength={180}
-                      value={draftConfig.announcementBanner}
-                      onChange={(e) =>
-                        setDraftConfig({ ...draftConfig, announcementBanner: e.target.value })
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                    <div className="flex items-center gap-2 font-display font-bold text-base text-slate-900">
+                      <Crown className="w-4 h-4 text-amber-600" />
+                      Global Customization Studio
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraftConfig({
+                          ...DEFAULT_ARENA_GLOBAL_CONFIG,
+                          updatedBy: resolvedAdminEmail,
+                          updatedAtMs: Date.now(),
+                        })
                       }
-                      placeholder="e.g. Weekend D6 Tournament Live Now!"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
-                    />
-                  </label>
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reset to Defaults
+                    </button>
+                  </div>
 
-                  <div className="flex flex-wrap gap-5 text-xs">
-                    <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={draftConfig.maintenanceMode}
+                  {/* 1. Arena Identity & Theme Preset */}
+                  <div className="rounded-xl bg-white border border-slate-200 p-4 space-y-3">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      1 · Arena Branding &amp; Visual Theme
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-700">Arena Title</span>
+                        <input
+                          type="text"
+                          data-testid="admin-app-title-input"
+                          maxLength={40}
+                          value={draftConfig.appTitle}
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, appTitle: e.target.value })
+                          }
+                          placeholder="DiceFight"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-700">Subtitle Tagline</span>
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={draftConfig.appSubtitle}
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, appSubtitle: e.target.value })
+                          }
+                          placeholder="Tactical Dice Combat Arena · Actions 1.1 to 4.5"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                        />
+                      </label>
+                    </div>
+                    <label className="block space-y-1 text-xs">
+                      <span className="font-semibold text-slate-700">Hero Intro Description</span>
+                      <textarea
+                        rows={2}
+                        maxLength={240}
+                        value={draftConfig.heroDescription}
                         onChange={(e) =>
-                          setDraftConfig({ ...draftConfig, maintenanceMode: e.target.checked })
+                          setDraftConfig({ ...draftConfig, heroDescription: e.target.value })
                         }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs leading-relaxed"
                       />
-                      Maintenance Mode (Pause Online Rooms for Non-Admins)
                     </label>
-                    <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                    <div className="space-y-1.5 text-xs">
+                      <span className="font-semibold text-slate-700 block">Title Screen Theme Preset</span>
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                        {ARENA_THEME_PRESETS.map((preset) => {
+                          const active = draftConfig.themePreset === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() =>
+                                setDraftConfig({ ...draftConfig, themePreset: preset.id })
+                              }
+                              className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                                active
+                                  ? 'border-amber-500 bg-amber-50 ring-2 ring-amber-300/60'
+                                  : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 mb-1">
+                                <span
+                                  className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0"
+                                  style={{ backgroundColor: preset.swatchHex }}
+                                />
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
+                                  style={{ backgroundColor: preset.accentHex }}
+                                />
+                              </div>
+                              <div className="font-bold text-[11px] text-slate-900 truncate">
+                                {preset.label}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2. Live Broadcast Announcement */}
+                  <div className="rounded-xl bg-white border border-slate-200 p-4 space-y-3">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      2 · Global Announcement &amp; Badge
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-700">Announcement Badge</span>
+                        <input
+                          type="text"
+                          maxLength={28}
+                          value={draftConfig.announcementBadge}
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, announcementBadge: e.target.value })
+                          }
+                          placeholder="ARENA LIVE"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-mono font-bold uppercase"
+                        />
+                      </label>
+                      <label className="space-y-1 sm:col-span-2">
+                        <span className="font-semibold text-slate-700">Banner Style</span>
+                        <div className="grid grid-cols-5 gap-1.5">
+                          {ANNOUNCEMENT_STYLE_SPECS.map((st) => (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() =>
+                                setDraftConfig({
+                                  ...draftConfig,
+                                  announcementStyle: st.id as AnnouncementStyle,
+                                })
+                              }
+                              className={`px-2 py-2 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer ${
+                                draftConfig.announcementStyle === st.id
+                                  ? 'border-slate-900 bg-slate-900 text-white'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {st.label.split(' ')[0]}
+                            </button>
+                          ))}
+                        </div>
+                      </label>
+                    </div>
+                    <label className="block space-y-1 text-xs">
+                      <span className="font-semibold text-slate-700">
+                        Global Announcement Message (leave blank to hide banner)
+                      </span>
                       <input
-                        type="checkbox"
-                        checked={draftConfig.allowGuestCloudSync}
+                        type="text"
+                        data-testid="admin-announcement-input"
+                        maxLength={180}
+                        value={draftConfig.announcementBanner}
                         onChange={(e) =>
-                          setDraftConfig({
-                            ...draftConfig,
-                            allowGuestCloudSync: e.target.checked,
-                          })
+                          setDraftConfig({ ...draftConfig, announcementBanner: e.target.value })
                         }
+                        placeholder="e.g. Weekend D6 Championship Live Now!"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
                       />
-                      Allow Firebase Cloud Guest Sign-In
-                    </label>
-                    <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        data-testid="admin-charms-enabled-checkbox"
-                        checked={draftConfig.charmsEnabled}
-                        onChange={(e) =>
-                          setDraftConfig({
-                            ...draftConfig,
-                            charmsEnabled: e.target.checked,
-                          })
-                        }
-                      />
-                      Enable Profile Charms &amp; Match Drops
                     </label>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <label className="space-y-1">
-                      <span className="font-semibold text-slate-700">
-                        Charm Win Drop Rate % (0–100)
-                      </span>
-                      <input
-                        type="number"
-                        data-testid="admin-charm-drop-input"
-                        min={0}
-                        max={100}
-                        value={draftConfig.charmDropRatePct}
-                        onChange={(e) =>
-                          setDraftConfig({
-                            ...draftConfig,
-                            charmDropRatePct: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
-                      />
-                      <span className="block text-[11px] text-slate-500">
-                        Chance to drop an unowned Charm after winning a match
-                      </span>
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-semibold text-slate-700">
-                        Strong Move Rarity Bias % (0–100)
-                      </span>
-                      <input
-                        type="number"
-                        data-testid="admin-rarity-bias-input"
-                        min={0}
-                        max={100}
-                        value={draftConfig.strongMoveRarityBias}
-                        onChange={(e) =>
-                          setDraftConfig({
-                            ...draftConfig,
-                            strongMoveRarityBias: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
-                      />
-                      <span className="block text-[11px] text-slate-500">
-                        Higher = Tier 3–4 moves rarer in Shop (0 = uniform)
-                      </span>
-                    </label>
+                  {/* 3. Platform Feature Toggles */}
+                  <div className="rounded-xl bg-white border border-slate-200 p-4 space-y-3">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      3 · Platform Features &amp; Access Controls
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={draftConfig.voiceChatEnabled}
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, voiceChatEnabled: e.target.checked })
+                          }
+                        />
+                        Enable Proximity Voice Chat in Online Rooms
+                      </label>
+                      <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={draftConfig.friendsEnabled}
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, friendsEnabled: e.target.checked })
+                          }
+                        />
+                        Enable Friends &amp; 1v1 Duel Challenges
+                      </label>
+                      <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={draftConfig.leaderboardEnabled}
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, leaderboardEnabled: e.target.checked })
+                          }
+                        />
+                        Show Global Leaderboard Shortcut
+                      </label>
+                      <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={draftConfig.allowGuestCloudSync}
+                          onChange={(e) =>
+                            setDraftConfig({
+                              ...draftConfig,
+                              allowGuestCloudSync: e.target.checked,
+                            })
+                          }
+                        />
+                        Allow Firebase Cloud Guest Sign-In
+                      </label>
+                      <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          data-testid="admin-charms-enabled-checkbox"
+                          checked={draftConfig.charmsEnabled}
+                          onChange={(e) =>
+                            setDraftConfig({
+                              ...draftConfig,
+                              charmsEnabled: e.target.checked,
+                            })
+                          }
+                        />
+                        Enable Profile Charms &amp; Match Drops
+                      </label>
+                      <label className="inline-flex items-center gap-2 font-bold text-rose-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={draftConfig.maintenanceMode}
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, maintenanceMode: e.target.checked })
+                          }
+                        />
+                        Maintenance Mode (Pause Online for Non-Admins)
+                      </label>
+                    </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                    <label className="space-y-1">
-                      <span className="font-semibold text-slate-600">Default HP</span>
-                      <input
-                        type="number"
-                        min={20}
-                        max={200}
-                        value={draftConfig.defaultMaxHealth}
-                        onChange={(e) =>
-                          setDraftConfig({
-                            ...draftConfig,
-                            defaultMaxHealth: Number(e.target.value) || 30,
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-semibold text-slate-600">Start Credits</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={20}
-                        value={draftConfig.defaultStartingCredits}
-                        onChange={(e) =>
-                          setDraftConfig({
-                            ...draftConfig,
-                            defaultStartingCredits: Number(e.target.value) || 3,
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-semibold text-slate-600">CR / Round</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={10}
-                        value={draftConfig.defaultCreditsPerTurn}
-                        onChange={(e) =>
-                          setDraftConfig({
-                            ...draftConfig,
-                            defaultCreditsPerTurn: Number(e.target.value) || 3,
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-semibold text-slate-600">KOs to Win</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={10}
-                        value={draftConfig.defaultTargetWins}
-                        onChange={(e) =>
-                          setDraftConfig({
-                            ...draftConfig,
-                            defaultTargetWins: Number(e.target.value) || 3,
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
-                      />
-                    </label>
+                  {/* 4. Economy & Default Combat Ruleset */}
+                  <div className="rounded-xl bg-white border border-slate-200 p-4 space-y-3">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      4 · Economy, Drop Rates &amp; Combat Mechanics Tuning
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-700">
+                          Charm Win Drop % (0–100)
+                        </span>
+                        <input
+                          type="number"
+                          data-testid="admin-charm-drop-input"
+                          min={0}
+                          max={100}
+                          value={draftConfig.charmDropRatePct}
+                          onChange={(e) =>
+                            setDraftConfig({
+                              ...draftConfig,
+                              charmDropRatePct: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                            })
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-700">
+                          Tier 3–4 Rarity Bias % (0–100)
+                        </span>
+                        <input
+                          type="number"
+                          data-testid="admin-rarity-bias-input"
+                          min={0}
+                          max={100}
+                          value={draftConfig.strongMoveRarityBias}
+                          onChange={(e) =>
+                            setDraftConfig({
+                              ...draftConfig,
+                              strongMoveRarityBias: Math.max(
+                                0,
+                                Math.min(100, Number(e.target.value) || 0),
+                              ),
+                            })
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-700">
+                          Opening Round Modifier
+                        </span>
+                        <select
+                          value={draftConfig.defaultRoundModifier}
+                          onChange={(e) =>
+                            setDraftConfig({
+                              ...draftConfig,
+                              defaultRoundModifier: e.target.value as RoundModifierId,
+                            })
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-semibold"
+                        >
+                          {ROUND_MODIFIERS.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-600">Default HP</span>
+                        <input
+                          type="number"
+                          min={20}
+                          max={200}
+                          value={draftConfig.defaultMaxHealth}
+                          onChange={(e) =>
+                            setDraftConfig({
+                              ...draftConfig,
+                              defaultMaxHealth: Number(e.target.value) || 30,
+                            })
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-600">Start Credits</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={20}
+                          value={draftConfig.defaultStartingCredits}
+                          onChange={(e) =>
+                            setDraftConfig({
+                              ...draftConfig,
+                              defaultStartingCredits: Number(e.target.value) || 3,
+                            })
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-600">CR / Round</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          value={draftConfig.defaultCreditsPerTurn}
+                          onChange={(e) =>
+                            setDraftConfig({
+                              ...draftConfig,
+                              defaultCreditsPerTurn: Number(e.target.value) || 3,
+                            })
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-600">KOs to Win</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          value={draftConfig.defaultTargetWins}
+                          onChange={(e) =>
+                            setDraftConfig({
+                              ...draftConfig,
+                              defaultTargetWins: Number(e.target.value) || 3,
+                            })
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1 border-t border-slate-100">
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-600">
+                          Overwhelm Chip/Tie DMG (1–4)
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={4}
+                          value={draftConfig.overwhelmChipDamage}
+                          onChange={(e) =>
+                            setDraftConfig({
+                              ...draftConfig,
+                              overwhelmChipDamage: Math.max(
+                                1,
+                                Math.min(4, Number(e.target.value) || 2),
+                              ),
+                            })
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-600">
+                          Counter Min DMG (1–4)
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={4}
+                          value={draftConfig.counterMinDamage}
+                          onChange={(e) =>
+                            setDraftConfig({
+                              ...draftConfig,
+                              counterMinDamage: Math.max(
+                                1,
+                                Math.min(4, Number(e.target.value) || 2),
+                              ),
+                            })
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-semibold text-slate-600">
+                          Counter Max DMG (1–6)
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={6}
+                          value={draftConfig.counterMaxDamage}
+                          onChange={(e) =>
+                            setDraftConfig({
+                              ...draftConfig,
+                              counterMaxDamage: Math.max(
+                                draftConfig.counterMinDamage,
+                                Math.min(6, Number(e.target.value) || 4),
+                              ),
+                            })
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                        />
+                      </label>
+                    </div>
                   </div>
 
                   <button
                     type="submit"
                     disabled={saving}
+                    data-testid="admin-save-global-btn"
                     className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm cursor-pointer"
                   >
                     <Save className="w-4 h-4" />
-                    {saving ? 'Saving...' : 'Save Global Settings'}
+                    {saving ? 'Saving...' : 'Publish Global Customization'}
                   </button>
                 </form>
               )}

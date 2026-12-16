@@ -952,14 +952,172 @@ export interface PlayerProfile {
   lastMode?: string;
 }
 
+export type ArenaThemePreset =
+  | 'emerald_gold'
+  | 'crimson_obsidian'
+  | 'cyber_cobalt'
+  | 'royal_violet'
+  | 'solar_amber';
+
+export type AnnouncementStyle = 'amber' | 'emerald' | 'crimson' | 'cyber' | 'royal';
+
+export interface ArenaThemeSpec {
+  id: ArenaThemePreset;
+  label: string;
+  description: string;
+  swatchHex: string;
+  accentHex: string;
+  bgClass: string;
+  overlayGradient: string;
+  subtitleClass: string;
+  primaryBtnClass: string;
+}
+
+export const ARENA_THEME_PRESETS: ArenaThemeSpec[] = [
+  {
+    id: 'emerald_gold',
+    label: 'Emerald & Gold',
+    description: 'Signature luxury emerald tabletop with warm brass accents',
+    swatchHex: '#065F46',
+    accentHex: '#F59E0B',
+    bgClass: 'bg-[#0A1513]',
+    overlayGradient:
+      'linear-gradient(90deg, rgba(9,20,18,0.96) 0%, rgba(9,20,18,0.88) 44%, rgba(9,20,18,0.34) 76%, rgba(9,20,18,0.22) 100%)',
+    subtitleClass: 'text-amber-400/95',
+    primaryBtnClass: 'bg-amber-500 hover:bg-amber-400 text-[#13110C]',
+  },
+  {
+    id: 'crimson_obsidian',
+    label: 'Crimson Obsidian',
+    description: 'High-stakes nocturnal crimson arena with ember highlights',
+    swatchHex: '#7F1D1D',
+    accentHex: '#FB7185',
+    bgClass: 'bg-[#140A0D]',
+    overlayGradient:
+      'linear-gradient(90deg, rgba(20,10,13,0.96) 0%, rgba(28,11,16,0.88) 44%, rgba(20,10,13,0.36) 76%, rgba(20,10,13,0.22) 100%)',
+    subtitleClass: 'text-rose-400/95',
+    primaryBtnClass: 'bg-rose-500 hover:bg-rose-400 text-white',
+  },
+  {
+    id: 'cyber_cobalt',
+    label: 'Cyber Cobalt',
+    description: 'Deep navy sapphire slate with crisp cyan telemetry edge',
+    swatchHex: '#0C4A6E',
+    accentHex: '#38BDF8',
+    bgClass: 'bg-[#08121E]',
+    overlayGradient:
+      'linear-gradient(90deg, rgba(8,18,30,0.96) 0%, rgba(10,24,42,0.88) 44%, rgba(8,18,30,0.36) 76%, rgba(8,18,30,0.22) 100%)',
+    subtitleClass: 'text-sky-400/95',
+    primaryBtnClass: 'bg-sky-400 hover:bg-sky-300 text-slate-950',
+  },
+  {
+    id: 'royal_violet',
+    label: 'Royal Amethyst',
+    description: 'Regal obsidian indigo stage with sovereign gold & violet rim',
+    swatchHex: '#4C1D95',
+    accentHex: '#C084FC',
+    bgClass: 'bg-[#110C1D]',
+    overlayGradient:
+      'linear-gradient(90deg, rgba(17,12,29,0.96) 0%, rgba(23,15,40,0.88) 44%, rgba(17,12,29,0.36) 76%, rgba(17,12,29,0.22) 100%)',
+    subtitleClass: 'text-violet-300/95',
+    primaryBtnClass: 'bg-violet-500 hover:bg-violet-400 text-white',
+  },
+  {
+    id: 'solar_amber',
+    label: 'Solar Foundry',
+    description: 'Warm charcoal bronze backdrop with molten amber gold CTAs',
+    swatchHex: '#78350F',
+    accentHex: '#FBBF24',
+    bgClass: 'bg-[#16110A]',
+    overlayGradient:
+      'linear-gradient(90deg, rgba(22,17,10,0.96) 0%, rgba(30,21,11,0.88) 44%, rgba(22,17,10,0.36) 76%, rgba(22,17,10,0.22) 100%)',
+    subtitleClass: 'text-amber-300/95',
+    primaryBtnClass: 'bg-amber-400 hover:bg-amber-300 text-slate-950',
+  },
+];
+
+export const ANNOUNCEMENT_STYLE_SPECS: Array<{
+  id: AnnouncementStyle;
+  label: string;
+  boxClass: string;
+  badgeClass: string;
+  iconClass: string;
+}> = [
+  {
+    id: 'amber',
+    label: 'Amber Alert',
+    boxClass: 'bg-amber-500/15 border-amber-400/40 text-amber-100',
+    badgeClass: 'bg-amber-400 text-slate-950',
+    iconClass: 'text-amber-400',
+  },
+  {
+    id: 'emerald',
+    label: 'Emerald Event',
+    boxClass: 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100',
+    badgeClass: 'bg-emerald-400 text-slate-950',
+    iconClass: 'text-emerald-400',
+  },
+  {
+    id: 'crimson',
+    label: 'Crimson Urgent',
+    boxClass: 'bg-rose-500/20 border-rose-400/45 text-rose-100',
+    badgeClass: 'bg-rose-500 text-white',
+    iconClass: 'text-rose-400',
+  },
+  {
+    id: 'cyber',
+    label: 'Cyber Patch',
+    boxClass: 'bg-sky-500/15 border-sky-400/40 text-sky-100',
+    badgeClass: 'bg-sky-400 text-slate-950',
+    iconClass: 'text-sky-400',
+  },
+  {
+    id: 'royal',
+    label: 'Royal Decree',
+    boxClass: 'bg-violet-500/20 border-violet-400/45 text-violet-100',
+    badgeClass: 'bg-violet-400 text-slate-950',
+    iconClass: 'text-violet-300',
+  },
+];
+
+export function getArenaThemeSpec(preset?: string | null): ArenaThemeSpec {
+  return ARENA_THEME_PRESETS.find((p) => p.id === preset) ?? ARENA_THEME_PRESETS[0];
+}
+
+export function getAnnouncementStyleSpec(style?: string | null) {
+  return ANNOUNCEMENT_STYLE_SPECS.find((s) => s.id === style) ?? ANNOUNCEMENT_STYLE_SPECS[0];
+}
+
+const VALID_ROUND_MODIFIERS = new Set([
+  'standard',
+  'power_surge',
+  'fortified',
+  'vampiric',
+  'golden_clash',
+  'overcharge',
+]);
+
 export interface ArenaGlobalConfig {
+  appTitle: string;
+  appSubtitle: string;
+  heroDescription: string;
+  themePreset: ArenaThemePreset;
   announcementBanner: string;
+  announcementBadge: string;
+  announcementStyle: AnnouncementStyle;
   maintenanceMode: boolean;
   allowGuestCloudSync: boolean;
+  voiceChatEnabled: boolean;
+  friendsEnabled: boolean;
+  leaderboardEnabled: boolean;
   defaultMaxHealth: number;
   defaultStartingCredits: number;
   defaultCreditsPerTurn: number;
   defaultTargetWins: number;
+  defaultRoundModifier: 'standard' | 'power_surge' | 'fortified' | 'vampiric' | 'golden_clash' | 'overcharge';
+  overwhelmChipDamage: number;
+  counterMinDamage: number;
+  counterMaxDamage: number;
   charmsEnabled: boolean;
   charmDropRatePct: number;
   strongMoveRarityBias: number;
@@ -968,13 +1126,27 @@ export interface ArenaGlobalConfig {
 }
 
 export const DEFAULT_ARENA_GLOBAL_CONFIG: ArenaGlobalConfig = {
+  appTitle: 'DiceFight',
+  appSubtitle: 'Tactical Dice Combat Arena · Actions 1.1 to 4.5',
+  heroDescription:
+    'Roll the triangular shop die six times to unlock three decimal attacks, spend credits to upgrade stepped multi-dice skills, and duel against AI, locally, or online by room code.',
+  themePreset: 'emerald_gold',
   announcementBanner: '',
+  announcementBadge: 'ARENA LIVE',
+  announcementStyle: 'amber',
   maintenanceMode: false,
   allowGuestCloudSync: true,
+  voiceChatEnabled: true,
+  friendsEnabled: true,
+  leaderboardEnabled: true,
   defaultMaxHealth: 30,
   defaultStartingCredits: 3,
   defaultCreditsPerTurn: 3,
   defaultTargetWins: 3,
+  defaultRoundModifier: 'standard',
+  overwhelmChipDamage: 2,
+  counterMinDamage: 2,
+  counterMaxDamage: 4,
   charmsEnabled: true,
   charmDropRatePct: 35,
   strongMoveRarityBias: 70,
@@ -983,14 +1155,48 @@ export const DEFAULT_ARENA_GLOBAL_CONFIG: ArenaGlobalConfig = {
 };
 
 export function sanitizeArenaGlobalConfig(input: Partial<ArenaGlobalConfig>): ArenaGlobalConfig {
+  const rawTitle = String(input.appTitle ?? DEFAULT_ARENA_GLOBAL_CONFIG.appTitle).trim().slice(0, 40);
+  const rawSubtitle = String(input.appSubtitle ?? DEFAULT_ARENA_GLOBAL_CONFIG.appSubtitle).trim().slice(0, 80);
+  const rawHero = String(input.heroDescription ?? DEFAULT_ARENA_GLOBAL_CONFIG.heroDescription).trim().slice(0, 240);
+  const rawBadge = String(input.announcementBadge ?? DEFAULT_ARENA_GLOBAL_CONFIG.announcementBadge).trim().slice(0, 28);
+  const themePreset = ARENA_THEME_PRESETS.some((p) => p.id === input.themePreset)
+    ? (input.themePreset as ArenaThemePreset)
+    : DEFAULT_ARENA_GLOBAL_CONFIG.themePreset;
+  const announcementStyle = ANNOUNCEMENT_STYLE_SPECS.some((s) => s.id === input.announcementStyle)
+    ? (input.announcementStyle as AnnouncementStyle)
+    : DEFAULT_ARENA_GLOBAL_CONFIG.announcementStyle;
+  const defaultRoundModifier =
+    typeof input.defaultRoundModifier === 'string' && VALID_ROUND_MODIFIERS.has(input.defaultRoundModifier)
+      ? (input.defaultRoundModifier as ArenaGlobalConfig['defaultRoundModifier'])
+      : DEFAULT_ARENA_GLOBAL_CONFIG.defaultRoundModifier;
+
+  const counterMinDamage = Math.max(1, Math.min(4, Math.round(Number(input.counterMinDamage ?? 2))));
+  const counterMaxDamage = Math.max(
+    counterMinDamage,
+    Math.min(6, Math.round(Number(input.counterMaxDamage ?? 4))),
+  );
+
   return {
+    appTitle: rawTitle || DEFAULT_ARENA_GLOBAL_CONFIG.appTitle,
+    appSubtitle: rawSubtitle || DEFAULT_ARENA_GLOBAL_CONFIG.appSubtitle,
+    heroDescription: rawHero || DEFAULT_ARENA_GLOBAL_CONFIG.heroDescription,
+    themePreset,
     announcementBanner: String(input.announcementBanner ?? '').trim().slice(0, 180),
+    announcementBadge: rawBadge || DEFAULT_ARENA_GLOBAL_CONFIG.announcementBadge,
+    announcementStyle,
     maintenanceMode: Boolean(input.maintenanceMode),
     allowGuestCloudSync: input.allowGuestCloudSync !== false,
+    voiceChatEnabled: input.voiceChatEnabled !== false,
+    friendsEnabled: input.friendsEnabled !== false,
+    leaderboardEnabled: input.leaderboardEnabled !== false,
     defaultMaxHealth: Math.max(20, Math.min(200, Math.round(Number(input.defaultMaxHealth ?? 30)))),
     defaultStartingCredits: Math.max(0, Math.min(20, Math.round(Number(input.defaultStartingCredits ?? 3)))),
     defaultCreditsPerTurn: Math.max(1, Math.min(10, Math.round(Number(input.defaultCreditsPerTurn ?? 3)))),
     defaultTargetWins: Math.max(1, Math.min(10, Math.round(Number(input.defaultTargetWins ?? 3)))),
+    defaultRoundModifier,
+    overwhelmChipDamage: Math.max(1, Math.min(4, Math.round(Number(input.overwhelmChipDamage ?? 2)))),
+    counterMinDamage,
+    counterMaxDamage,
     charmsEnabled: input.charmsEnabled !== false,
     charmDropRatePct: Math.max(0, Math.min(100, Math.round(Number(input.charmDropRatePct ?? 35)))),
     strongMoveRarityBias: Math.max(0, Math.min(100, Math.round(Number(input.strongMoveRarityBias ?? 70)))),

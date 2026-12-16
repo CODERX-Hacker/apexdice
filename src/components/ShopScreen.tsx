@@ -296,7 +296,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                   </div>
                   <HandKindTag kind={spec.handKind} />
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex flex-col items-start gap-1">
                   <span
                     title={ATTACK_CLASS_META[spec.attackClass].shortRule}
                     className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold uppercase tracking-wide ${ATTACK_CLASS_META[spec.attackClass].badgeClass}`}

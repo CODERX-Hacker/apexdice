@@ -278,19 +278,43 @@ test('isAdminEmail and isFirebaseAdminUser require verified admin email and sani
   );
 
   const sanitized = sanitizeArenaGlobalConfig({
+    appTitle: '  DiceFight Pro  ',
+    appSubtitle: 'Season 2 Championship',
+    themePreset: 'crimson_obsidian',
     announcementBanner: '  Weekend Tournament Live!  ',
+    announcementBadge: '  MAJOR  ',
+    announcementStyle: 'crimson',
     maintenanceMode: true,
+    voiceChatEnabled: false,
+    friendsEnabled: false,
+    leaderboardEnabled: true,
     defaultMaxHealth: 999,
     defaultStartingCredits: -5,
     defaultCreditsPerTurn: 99,
     defaultTargetWins: 0,
+    defaultRoundModifier: 'power_surge',
+    overwhelmChipDamage: 9,
+    counterMinDamage: 3,
+    counterMaxDamage: 1,
   });
+  assert.equal(sanitized.appTitle, 'DiceFight Pro');
+  assert.equal(sanitized.appSubtitle, 'Season 2 Championship');
+  assert.equal(sanitized.themePreset, 'crimson_obsidian');
   assert.equal(sanitized.announcementBanner, 'Weekend Tournament Live!');
+  assert.equal(sanitized.announcementBadge, 'MAJOR');
+  assert.equal(sanitized.announcementStyle, 'crimson');
   assert.equal(sanitized.maintenanceMode, true);
+  assert.equal(sanitized.voiceChatEnabled, false);
+  assert.equal(sanitized.friendsEnabled, false);
+  assert.equal(sanitized.leaderboardEnabled, true);
   assert.equal(sanitized.defaultMaxHealth, 200);
   assert.equal(sanitized.defaultStartingCredits, 0);
   assert.equal(sanitized.defaultCreditsPerTurn, 10);
   assert.equal(sanitized.defaultTargetWins, 1);
+  assert.equal(sanitized.defaultRoundModifier, 'power_surge');
+  assert.equal(sanitized.overwhelmChipDamage, 4);
+  assert.equal(sanitized.counterMinDamage, 3);
+  assert.equal(sanitized.counterMaxDamage, 3);
 });
 
 test('all game roles (including Supreme Admin) and charms enforce equal starting HP and Credits while keeping non-HP/CR perks', () => {

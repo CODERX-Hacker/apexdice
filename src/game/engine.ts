@@ -15,6 +15,7 @@ import {
   ClashOutcome,
   CoinSide,
   CombatLogEntry,
+  CombatRulesConfig,
   DiceRollOutcome,
   GameMode,
   GameState,
@@ -115,6 +116,23 @@ export function sanitizeHandLoadout(activeSkills: string[], current?: HandLoadou
   return { left: code, right: code };
 }
 
+export const DEFAULT_COMBAT_RULES: CombatRulesConfig = {
+  overwhelmChipDamage: 2,
+  counterMinDamage: 2,
+  counterMaxDamage: 4,
+};
+
+export function sanitizeCombatRules(input?: Partial<CombatRulesConfig> | null): CombatRulesConfig {
+  const overwhelmChipDamage = Math.max(1, Math.min(4, Math.round(input?.overwhelmChipDamage ?? 2)));
+  const counterMinDamage = Math.max(1, Math.min(4, Math.round(input?.counterMinDamage ?? 2)));
+  const counterMaxDamage = Math.max(counterMinDamage, Math.min(6, Math.round(input?.counterMaxDamage ?? 4)));
+  return {
+    overwhelmChipDamage,
+    counterMinDamage,
+    counterMaxDamage,
+  };
+}
+
 export function sanitizeMatchConfig(input: Partial<MatchConfig>): MatchConfig {
   const maxHealth = Math.max(20, Math.min(200, Math.round(input.maxHealth ?? 30)));
   const startingCredits = Math.max(0, Math.min(20, Math.round(input.startingCredits ?? 3)));
@@ -125,12 +143,18 @@ export function sanitizeMatchConfig(input: Partial<MatchConfig>): MatchConfig {
   const validCodes = Array.from(new Set(rawCodes.filter((c) => ALL_SHOP_CODES.includes(c))));
   const enabledCodes = validCodes.length >= 3 ? validCodes : [...ALL_SHOP_CODES];
 
+  const validModifiers = new Set<RoundModifierId>(ROUND_MODIFIERS.map((m) => m.id));
+  const initialModifier: RoundModifierId =
+    input.initialModifier && validModifiers.has(input.initialModifier) ? input.initialModifier : 'standard';
+
   return {
     maxHealth,
     startingCredits,
     creditsPerTurn,
     targetWins,
     enabledCodes,
+    ...(input.combatRules ? { combatRules: sanitizeCombatRules(input.combatRules) } : {}),
+    ...(initialModifier !== 'standard' ? { initialModifier } : {}),
   };
 }
 
@@ -175,12 +199,20 @@ export function createInitialMatch(
   p1FinalKoId: string | null = null,
 ): GameState {
   const config = sanitizeMatchConfig(rawConfig);
+  const startModifier: RoundModifierId = config.initialModifier ?? 'standard';
+  const effectiveConfig: MatchConfig =
+    startModifier === 'fortified'
+      ? { ...config, maxHealth: Math.min(250, config.maxHealth + 5) }
+      : config;
   const p1Charm = getCharmSpec(p1CharmId);
   const p1Role = p1RoleId ? getRoleSpec(p1RoleId) : null;
-  const p1 = createFreshPlayer('p1', p1Name, config, 0);
-  const p2 = createFreshPlayer('p2', p2Name, config, 0);
+  const p1 = createFreshPlayer('p1', p1Name, effectiveConfig, 0);
+  const p2 = createFreshPlayer('p2', p2Name, effectiveConfig, 0);
 
   const bonusSummary: string[] = [];
+  if (startModifier !== 'standard') {
+    bonusSummary.push(getRoundModifier(startModifier).name);
+  }
   if (p1Role && p1Role.id !== 'player') bonusSummary.push(`${p1Role.label} (${p1Role.powerSummary})`);
   if (p1Charm) bonusSummary.push(`${p1Charm.name} (${p1Charm.shortPerk})`);
 
@@ -199,7 +231,7 @@ export function createInitialMatch(
       winnerSeat: null,
       reward: null,
     },
-    roundModifier: 'standard',
+    roundModifier: startModifier,
     players: { p1, p2 },
     shopCompleted: { p1: false, p2: false },
     shopSpins: [],
@@ -897,7 +929,16 @@ export function resolveAttackRoll(
   }
 
   const bonusDice: number[] = [];
-  if (lvSpec.respinOnMax) {
+  let critSpinRoll: number | null = null;
+  let critHit = false;
+
+  if (spec.attackClass === 'Crit') {
+    critSpinRoll = rollDie(6, rng);
+    if (critSpinRoll === 6) {
+      critHit = true;
+      bonusDice.push(6);
+    }
+  } else if (lvSpec.respinOnMax) {
     const triggered = baseDice.some((v) => v >= lvSpec.respinOnMax!);
     if (triggered) {
       const bonusSides = lvSpec.diceCount === 1 ? 6 : getDieMaxForSlot(lvSpec.diceCount);
@@ -944,7 +985,11 @@ export function resolveAttackRoll(
   const poolTag = dieMaxes.length === 1 ? 'D6' : `D(${dieMaxes.join(',')})`;
   const parts: string[] = [`${poolTag}[${baseDice.join('+')}]`];
   if (pairDoubled) parts.push(`+${pairBonusDamage} Pair`);
-  if (bonusDice.length > 0) parts.push(`+ Re-spin [${bonusDice.join('+')}]`);
+  if (critSpinRoll !== null) {
+    parts.push(critHit ? '+ Crit Spin [6] (+6!)' : `(Crit [${critSpinRoll}] miss)`);
+  } else if (bonusDice.length > 0) {
+    parts.push(`+ Bonus [${bonusDice.join('+')}]`);
+  }
   if (totalFlat > 0) parts.push(`+ ${totalFlat}`);
   const breakdown = `${parts.join(' ')} = ${rawDamage}`;
 
@@ -956,6 +1001,8 @@ export function resolveAttackRoll(
     dieSides,
     baseDice,
     bonusDice,
+    critSpinRoll,
+    critHit,
     rerolledDice,
     pairDoubled,
     flatBonus: totalFlat,
@@ -1122,6 +1169,15 @@ export function finalizeClashFromRolls(
   const p1Credits = Math.min(200, p1.credits + p1Roll.creditsGained + goldenBonus);
   const p2Credits = Math.min(200, p2.credits + p2Roll.creditsGained + goldenBonus);
 
+  const combatRules = sanitizeCombatRules(state.config.combatRules);
+  const overwhelmChipDmg = combatRules.overwhelmChipDamage;
+  const counterMinDmg = combatRules.counterMinDamage;
+  const counterMaxDmg = combatRules.counterMaxDamage;
+  const counterMidDmg = Math.max(
+    counterMinDmg,
+    Math.min(counterMaxDmg, Math.round((counterMinDmg + counterMaxDmg) / 2)),
+  );
+
   let summary = '';
 
   if (p1IsSword && p2IsSword) {
@@ -1129,18 +1185,29 @@ export function finalizeClashFromRolls(
     if (diff <= 1) {
       winnerSeat = 'tie';
       isSwordTie = true;
-      if (p1Spec.attackClass === 'Overwhelm' && p1Roll.rawDamage >= p2Roll.rawDamage) {
-        damageDealt = 2;
-        p2Hp = Math.max(0, p2Hp - 2);
-        p2HpLost = 2;
+      const p1Overwhelm = p1Spec.attackClass === 'Overwhelm';
+      const p2Overwhelm = p2Spec.attackClass === 'Overwhelm';
+
+      if (diff === 0 && p1Overwhelm && p2Overwhelm) {
+        damageDealt = overwhelmChipDmg;
+        p1Hp = Math.max(0, p1Hp - overwhelmChipDmg);
+        p2Hp = Math.max(0, p2Hp - overwhelmChipDmg);
+        p1HpLost = overwhelmChipDmg;
+        p2HpLost = overwhelmChipDmg;
         classTriggered = 'Overwhelm';
-        summary = `Clash Parried Draw! ${p1.name}'s Overwhelm cuts through for 2 chip DMG to ${p2.name} (${p1Roll.rawDamage} vs ${p2Roll.rawDamage})!`;
-      } else if (p2Spec.attackClass === 'Overwhelm' && p2Roll.rawDamage >= p1Roll.rawDamage) {
-        damageDealt = 2;
-        p1Hp = Math.max(0, p1Hp - 2);
-        p1HpLost = 2;
+        summary = `Double Overwhelm Clash Tie (${p1Roll.rawDamage} vs ${p2Roll.rawDamage})! Both fighters take ${overwhelmChipDmg} Overwhelm chip DMG!`;
+      } else if (p1Overwhelm && p1Roll.rawDamage >= p2Roll.rawDamage) {
+        damageDealt = overwhelmChipDmg;
+        p2Hp = Math.max(0, p2Hp - overwhelmChipDmg);
+        p2HpLost = overwhelmChipDmg;
         classTriggered = 'Overwhelm';
-        summary = `Clash Parried Draw! ${p2.name}'s Overwhelm cuts through for 2 chip DMG to ${p1.name} (${p2Roll.rawDamage} vs ${p1Roll.rawDamage})!`;
+        summary = `Clash Parried Draw! ${p1.name}'s Overwhelm cuts through for ${overwhelmChipDmg} chip DMG to ${p2.name} (${p1Roll.rawDamage} vs ${p2Roll.rawDamage})!`;
+      } else if (p2Overwhelm && p2Roll.rawDamage >= p1Roll.rawDamage) {
+        damageDealt = overwhelmChipDmg;
+        p1Hp = Math.max(0, p1Hp - overwhelmChipDmg);
+        p1HpLost = overwhelmChipDmg;
+        classTriggered = 'Overwhelm';
+        summary = `Clash Parried Draw! ${p2.name}'s Overwhelm cuts through for ${overwhelmChipDmg} chip DMG to ${p1.name} (${p2Roll.rawDamage} vs ${p1Roll.rawDamage})!`;
       } else {
         damageDealt = 0;
         summary = `Clash Parried! ${p1.name} rolled ${p1Roll.rawDamage} vs ${p2.name} rolled ${p2Roll.rawDamage} (diff ${diff} < 2) → No damage!`;
@@ -1151,10 +1218,9 @@ export function finalizeClashFromRolls(
       p2Streak = 0;
       streakBonusApplied = p1Streak >= 3 ? 2 : p1Streak === 2 ? 1 : 0;
       modifierBonusApplied = state.roundModifier === 'power_surge' ? 2 : 0;
-      const critBonus = p1Spec.attackClass === 'Crit' && p1Roll.baseDice.includes(6) ? 3 : 0;
-      if (critBonus > 0) classTriggered = 'Crit';
+      if (p1Roll.critHit) classTriggered = 'Crit';
 
-      damageDealt = Math.max(0, p1Roll.rawDamage + streakBonusApplied + modifierBonusApplied + critBonus);
+      damageDealt = Math.max(0, p1Roll.rawDamage + streakBonusApplied + modifierBonusApplied);
       p2Hp = Math.max(0, p2Hp - damageDealt);
       p2HpLost = damageDealt;
 
@@ -1165,7 +1231,7 @@ export function finalizeClashFromRolls(
       p1Healed += p1Hp - beforeHeal;
 
       const extras: string[] = [];
-      if (critBonus > 0) extras.push(`+${critBonus} Crit`);
+      if (p1Roll.critHit) extras.push('+6 Crit Spin');
       if (streakBonusApplied > 0) extras.push(`+${streakBonusApplied} Streak`);
       if (modifierBonusApplied > 0) extras.push(`+${modifierBonusApplied} Surge`);
       if (p1Healed > 0) extras.push(`+${p1Healed} HP healed`);
@@ -1176,10 +1242,9 @@ export function finalizeClashFromRolls(
       p1Streak = 0;
       streakBonusApplied = p2Streak >= 3 ? 2 : p2Streak === 2 ? 1 : 0;
       modifierBonusApplied = state.roundModifier === 'power_surge' ? 2 : 0;
-      const critBonus = p2Spec.attackClass === 'Crit' && p2Roll.baseDice.includes(6) ? 3 : 0;
-      if (critBonus > 0) classTriggered = 'Crit';
+      if (p2Roll.critHit) classTriggered = 'Crit';
 
-      damageDealt = Math.max(0, p2Roll.rawDamage + streakBonusApplied + modifierBonusApplied + critBonus);
+      damageDealt = Math.max(0, p2Roll.rawDamage + streakBonusApplied + modifierBonusApplied);
       p1Hp = Math.max(0, p1Hp - damageDealt);
       p1HpLost = damageDealt;
 
@@ -1190,7 +1255,7 @@ export function finalizeClashFromRolls(
       p2Healed += p2Hp - beforeHeal;
 
       const extras: string[] = [];
-      if (critBonus > 0) extras.push(`+${critBonus} Crit`);
+      if (p2Roll.critHit) extras.push('+6 Crit Spin');
       if (streakBonusApplied > 0) extras.push(`+${streakBonusApplied} Streak`);
       if (modifierBonusApplied > 0) extras.push(`+${modifierBonusApplied} Surge`);
       if (p2Healed > 0) extras.push(`+${p2Healed} HP healed`);
@@ -1223,10 +1288,10 @@ export function finalizeClashFromRolls(
       damageBlocked = atkPower;
       const blockMargin = defShield - atkPower;
 
-      // Overwhelm class: bleeds 2 chip damage through a tight block (margin <= 1)
+      // Overwhelm class: bleeds chip damage through a tight block (margin <= 1)
       let overwhelmChip = 0;
       if (atkSpec.attackClass === 'Overwhelm' && blockMargin <= 1) {
-        overwhelmChip = 2;
+        overwhelmChip = overwhelmChipDmg;
         damageDealt = overwhelmChip;
         classTriggered = 'Overwhelm';
         if (defSeat === 'p1') {
@@ -1238,10 +1303,11 @@ export function finalizeClashFromRolls(
         }
       }
 
-      // Counter class: Clean Block (margin >= 2) reflects 2–4 Counter riposte DMG back to attacker
-      if (defSpec.attackClass === 'Counter' && blockMargin >= CLEAN_BLOCK_HEAL_MARGIN) {
-        counterDamageDealt = Math.min(4, Math.floor(blockMargin / 2) + 1);
-        classTriggered = 'Counter';
+      // Counter class: Any successful block (atkPower > 0 && atkPower <= defShield) reflects 2–4 Counter riposte DMG based on block margin
+      if (defSpec.attackClass === 'Counter' && atkPower > 0) {
+        counterDamageDealt =
+          blockMargin <= 1 ? counterMinDmg : blockMargin <= 3 ? counterMidDmg : counterMaxDmg;
+        if (!classTriggered) classTriggered = 'Counter';
         if (atkSeat === 'p1') {
           p1Hp = Math.max(0, p1Hp - counterDamageDealt);
           p1HpLost += counterDamageDealt;
@@ -1325,14 +1391,13 @@ export function finalizeClashFromRolls(
         streakBonusApplied = p2Streak >= 3 ? 2 : p2Streak === 2 ? 1 : 0;
       }
       modifierBonusApplied = state.roundModifier === 'power_surge' ? 2 : 0;
-      const overwhelmBonus = atkSpec.attackClass === 'Overwhelm' ? 2 : 0;
-      const critBonus = atkSpec.attackClass === 'Crit' && atkRoll.baseDice.includes(6) ? 3 : 0;
+      const overwhelmBonus = atkSpec.attackClass === 'Overwhelm' ? overwhelmChipDmg : 0;
       if (overwhelmBonus > 0) classTriggered = 'Overwhelm';
-      else if (critBonus > 0) classTriggered = 'Crit';
+      else if (atkRoll.critHit) classTriggered = 'Crit';
 
       damageDealt = Math.max(
         1,
-        atkPower - defShield + streakBonusApplied + modifierBonusApplied + overwhelmBonus + critBonus,
+        atkPower - defShield + streakBonusApplied + modifierBonusApplied + overwhelmBonus,
       );
       if (defSeat === 'p1') {
         p1Hp = Math.max(0, p1Hp - damageDealt);
@@ -1358,7 +1423,7 @@ export function finalizeClashFromRolls(
 
       const extras: string[] = [`${defShield} blocked`];
       if (overwhelmBonus > 0) extras.push(`+${overwhelmBonus} Overwhelm`);
-      if (critBonus > 0) extras.push(`+${critBonus} Crit`);
+      if (atkRoll.critHit) extras.push('+6 Crit Spin');
       if (streakBonusApplied > 0) extras.push(`+${streakBonusApplied} Streak`);
       if (modifierBonusApplied > 0) extras.push(`+${modifierBonusApplied} Surge`);
       if (defSpec.handKind === 'heal') {
@@ -1470,7 +1535,7 @@ export function finalizeClashFromRolls(
     ...prevSeatP1,
     clashesWon: prevSeatP1.clashesWon + (winnerSeat === 'p1' ? 1 : 0),
     clashesParried: prevSeatP1.clashesParried + (winnerSeat === 'tie' ? 1 : 0),
-    damageDealt: prevSeatP1.damageDealt + (winnerSeat === 'p1' ? damageDealt : 0),
+    damageDealt: prevSeatP1.damageDealt + p2HpLost,
     damageBlocked: prevSeatP1.damageBlocked + (shieldDefenderSeat === 'p1' ? damageBlocked : 0),
     healed: prevSeatP1.healed + p1Healed,
     biggestRoll: Math.max(prevSeatP1.biggestRoll, p1Roll.rawDamage),
@@ -1480,7 +1545,7 @@ export function finalizeClashFromRolls(
     ...prevSeatP2,
     clashesWon: prevSeatP2.clashesWon + (winnerSeat === 'p2' ? 1 : 0),
     clashesParried: prevSeatP2.clashesParried + (winnerSeat === 'tie' ? 1 : 0),
-    damageDealt: prevSeatP2.damageDealt + (winnerSeat === 'p2' ? damageDealt : 0),
+    damageDealt: prevSeatP2.damageDealt + p1HpLost,
     damageBlocked: prevSeatP2.damageBlocked + (shieldDefenderSeat === 'p2' ? damageBlocked : 0),
     healed: prevSeatP2.healed + p2Healed,
     biggestRoll: Math.max(prevSeatP2.biggestRoll, p2Roll.rawDamage),
@@ -1521,6 +1586,10 @@ export function finalizeClashFromRolls(
       nextP2.hp <= 0 && nextP1.hp > 0
         ? 'p1'
         : nextP1.hp <= 0 && nextP2.hp > 0
+        ? 'p2'
+        : p1.hp > p2.hp
+        ? 'p1'
+        : p2.hp > p1.hp
         ? 'p2'
         : winnerSeat === 'p2'
         ? 'p2'

@@ -41,6 +41,25 @@ export const CustomMatchModal: React.FC<CustomMatchModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
+    if (!open) return;
+    setAiDifficulty(initialDifficulty);
+    setMaxHealth(initialConfig.maxHealth);
+    setStartingCredits(initialConfig.startingCredits);
+    setCreditsPerTurn(initialConfig.creditsPerTurn);
+    setTargetWins(initialConfig.targetWins);
+    setEnabledCodes(initialConfig.enabledCodes);
+    setErrorMsg('');
+  }, [
+    open,
+    initialDifficulty,
+    initialConfig.maxHealth,
+    initialConfig.startingCredits,
+    initialConfig.creditsPerTurn,
+    initialConfig.targetWins,
+    initialConfig.enabledCodes,
+  ]);
+
+  useEffect(() => {
     const clean = defaultP1Name?.trim();
     if (clean && (!p1Name.trim() || p1Name === 'Player 1')) {
       setP1Name(clean);

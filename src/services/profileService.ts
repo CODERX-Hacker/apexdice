@@ -15,6 +15,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -1397,6 +1398,25 @@ export async function fetchArenaGlobalConfig(): Promise<ArenaGlobalConfig> {
   }
 }
 
+export function subscribeToArenaGlobalConfig(
+  onUpdate: (cfg: ArenaGlobalConfig) => void,
+): () => void {
+  const ref = doc(db, 'arenaConfig', 'global');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(DEFAULT_ARENA_GLOBAL_CONFIG);
+        return;
+      }
+      onUpdate(sanitizeArenaGlobalConfig(snap.data() as Partial<ArenaGlobalConfig>));
+    },
+    (error) => {
+      console.warn('Unable to subscribe to arenaConfig/global:', error);
+    },
+  );
+}
+
 export async function saveArenaGlobalConfig(
   cfg: Partial<ArenaGlobalConfig>,
   adminEmail: string,
@@ -1409,13 +1429,26 @@ export async function saveArenaGlobalConfig(
   });
   try {
     await setDoc(doc(db, 'arenaConfig', 'global'), {
+      appTitle: safe.appTitle,
+      appSubtitle: safe.appSubtitle,
+      heroDescription: safe.heroDescription,
+      themePreset: safe.themePreset,
       announcementBanner: safe.announcementBanner,
+      announcementBadge: safe.announcementBadge,
+      announcementStyle: safe.announcementStyle,
       maintenanceMode: safe.maintenanceMode,
       allowGuestCloudSync: safe.allowGuestCloudSync,
+      voiceChatEnabled: safe.voiceChatEnabled,
+      friendsEnabled: safe.friendsEnabled,
+      leaderboardEnabled: safe.leaderboardEnabled,
       defaultMaxHealth: safe.defaultMaxHealth,
       defaultStartingCredits: safe.defaultStartingCredits,
       defaultCreditsPerTurn: safe.defaultCreditsPerTurn,
       defaultTargetWins: safe.defaultTargetWins,
+      defaultRoundModifier: safe.defaultRoundModifier,
+      overwhelmChipDamage: safe.overwhelmChipDamage,
+      counterMinDamage: safe.counterMinDamage,
+      counterMaxDamage: safe.counterMaxDamage,
       charmsEnabled: safe.charmsEnabled,
       charmDropRatePct: safe.charmDropRatePct,
       strongMoveRarityBias: safe.strongMoveRarityBias,

@@ -18,8 +18,13 @@ import {
 } from 'lucide-react';
 import { createLogoTapState, registerLogoTap } from '../game/adminGate';
 import {
+  AnnouncementStyle,
+  ArenaThemePreset,
+  DEFAULT_ARENA_GLOBAL_CONFIG,
   formatKdRatio,
+  getAnnouncementStyleSpec,
   getArenaRankFromRating,
+  getArenaThemeSpec,
   getCharmSpec,
   getNameStyleSpec,
   getRoleSpec,
@@ -34,8 +39,16 @@ interface TitleScreenProps {
   profile: PlayerProfile | null;
   authBusy: boolean;
   authError?: string;
+  appTitle?: string;
+  appSubtitle?: string;
+  heroDescription?: string;
+  themePreset?: ArenaThemePreset;
   announcementBanner?: string;
+  announcementBadge?: string;
+  announcementStyle?: AnnouncementStyle;
   maintenanceMode?: boolean;
+  friendsEnabled?: boolean;
+  leaderboardEnabled?: boolean;
   onDismissAuthError?: () => void;
   onChangeAiDifficulty: (diff: AiDifficulty) => void;
   onGuestLogin: () => Promise<void>;
@@ -60,8 +73,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   profile,
   authBusy,
   authError = '',
+  appTitle = DEFAULT_ARENA_GLOBAL_CONFIG.appTitle,
+  appSubtitle = DEFAULT_ARENA_GLOBAL_CONFIG.appSubtitle,
+  heroDescription = DEFAULT_ARENA_GLOBAL_CONFIG.heroDescription,
+  themePreset = DEFAULT_ARENA_GLOBAL_CONFIG.themePreset,
   announcementBanner = '',
+  announcementBadge = DEFAULT_ARENA_GLOBAL_CONFIG.announcementBadge,
+  announcementStyle = DEFAULT_ARENA_GLOBAL_CONFIG.announcementStyle,
   maintenanceMode = false,
+  friendsEnabled = true,
+  leaderboardEnabled = true,
   onDismissAuthError,
   onChangeAiDifficulty,
   onGuestLogin,
@@ -95,9 +116,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const equippedCharm = getCharmSpec(profile?.equippedCharmId);
   const roleSpec = profile ? getRoleSpec(profile.role) : null;
   const nameStyleSpec = profile ? getNameStyleSpec(profile.nameStyle) : null;
+  const themeSpec = getArenaThemeSpec(themePreset);
+  const bannerSpec = getAnnouncementStyleSpec(announcementStyle);
 
   return (
-    <div className="relative min-h-screen w-full overflow-hidden bg-[#0A1513] flex flex-col justify-between">
+    <div className={`relative min-h-screen w-full overflow-hidden ${themeSpec.bgClass} flex flex-col justify-between`}>
       {/* Full-bleed illustrated tabletop key art */}
       <div className="absolute inset-0 pointer-events-none">
         {!imgError ? (
@@ -114,8 +137,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <div
           className="absolute inset-0"
           style={{
-            background:
-              'linear-gradient(90deg, rgba(9,20,18,0.96) 0%, rgba(9,20,18,0.88) 44%, rgba(9,20,18,0.34) 76%, rgba(9,20,18,0.22) 100%)',
+            background: themeSpec.overlayGradient,
           }}
         />
       </div>
@@ -170,24 +192,32 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </svg>
               <div>
                 <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-[#F6F1E5] leading-[1.06] [text-wrap:balance]">
-                  DiceFight
+                  {appTitle}
                 </h1>
-                <p className="font-mono text-sm text-amber-400/95 tracking-wide mt-0.5">
-                  Tactical Dice Combat Arena · Actions 1.1 to 4.5
+                <p className={`font-mono text-sm ${themeSpec.subtitleClass} tracking-wide mt-0.5`}>
+                  {appSubtitle}
                 </p>
               </div>
             </button>
 
             <p className="text-sm sm:text-[15px] leading-relaxed text-[#C9D3CE] max-w-md">
-              Roll the triangular shop die six times to unlock three decimal attacks, spend credits
-              to upgrade stepped multi-dice skills, and duel against AI, locally, or online by room
-              code.
+              {heroDescription}
             </p>
           </div>
 
           {announcementBanner && (
-            <div className="rounded-lg bg-amber-500/15 border border-amber-400/40 px-3.5 py-2 text-xs text-amber-200 flex items-center gap-2">
-              <Megaphone className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+            <div
+              data-testid="title-announcement-banner"
+              className={`rounded-lg border px-3.5 py-2 text-xs flex items-center gap-2 ${bannerSpec.boxClass}`}
+            >
+              <Megaphone className={`w-4 h-4 shrink-0 ${bannerSpec.iconClass}`} aria-hidden="true" />
+              {announcementBadge && (
+                <span
+                  className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-extrabold uppercase shrink-0 ${bannerSpec.badgeClass}`}
+                >
+                  {announcementBadge}
+                </span>
+              )}
               <span>{announcementBanner}</span>
             </div>
           )}
@@ -340,7 +370,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 type="button"
                 data-start="true"
                 onClick={onStartAi}
-                className="flex-1 inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#13110C] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap shadow-lg shadow-black/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+                className={`flex-1 inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-lg ${themeSpec.primaryBtnClass} font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap shadow-lg shadow-black/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400`}
               >
                 <Bot className="w-4 h-4 shrink-0" aria-hidden="true" />
                 Play vs Robot AI
@@ -407,8 +437,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
           </div>
 
-          {/* Clean Unboxed Utility Links (Custom Match, Codex, Leaderboard & Admin) */}
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 pt-2 border-t border-[#F1ECE1]/10 text-[13px]">
+          {/* Clean Unboxed Utility Links (Custom Match, Friends, Codex & Leaderboard) */}
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 pt-2 border-t border-[#F1ECE1]/10 text-xs sm:text-[12.5px]">
             <button
               type="button"
               onClick={onOpenCustom}
@@ -417,23 +447,27 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <SlidersHorizontal className="w-4 h-4 text-amber-400/90" aria-hidden="true" />
               Custom Match
             </button>
-            <span className="text-[#4F6860]" aria-hidden="true">
-              ·
-            </span>
-            <button
-              type="button"
-              data-testid="title-friends-btn"
-              onClick={onOpenFriends}
-              className="inline-flex items-center gap-1.5 text-[#E6DFD1] hover:text-amber-400 transition-colors cursor-pointer font-medium whitespace-nowrap"
-            >
-              <Swords className="w-4 h-4 text-amber-400/90" aria-hidden="true" />
-              Friends &amp; 1v1
-              {pendingFriendActionsCount > 0 && (
-                <span className="font-mono text-xs font-bold text-amber-300">
-                  ({pendingFriendActionsCount})
+            {friendsEnabled && (
+              <>
+                <span className="text-[#4F6860]" aria-hidden="true">
+                  ·
                 </span>
-              )}
-            </button>
+                <button
+                  type="button"
+                  data-testid="title-friends-btn"
+                  onClick={onOpenFriends}
+                  className="inline-flex items-center gap-1.5 text-[#E6DFD1] hover:text-amber-400 transition-colors cursor-pointer font-medium whitespace-nowrap"
+                >
+                  <Swords className="w-4 h-4 text-amber-400/90" aria-hidden="true" />
+                  Friends &amp; 1v1
+                  {pendingFriendActionsCount > 0 && (
+                    <span className="font-mono text-xs font-bold text-amber-300">
+                      ({pendingFriendActionsCount})
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
             <span className="text-[#4F6860]" aria-hidden="true">
               ·
             </span>
@@ -445,18 +479,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <BookOpen className="w-4 h-4 text-emerald-400/90" aria-hidden="true" />
               Codex (1.1–4.5)
             </button>
-            <span className="text-[#4F6860]" aria-hidden="true">
-              ·
-            </span>
-            <button
-              type="button"
-              data-testid="title-leaderboard-btn"
-              onClick={() => onOpenProfile('leaderboard')}
-              className="inline-flex items-center gap-1.5 text-[#E6DFD1] hover:text-amber-400 transition-colors cursor-pointer font-medium whitespace-nowrap"
-            >
-              <Crown className="w-4 h-4 text-amber-400/90" aria-hidden="true" />
-              Leaderboard
-            </button>
+            {leaderboardEnabled && (
+              <>
+                <span className="text-[#4F6860]" aria-hidden="true">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  data-testid="title-leaderboard-btn"
+                  onClick={() => onOpenProfile('leaderboard')}
+                  className="inline-flex items-center gap-1.5 text-[#E6DFD1] hover:text-amber-400 transition-colors cursor-pointer font-medium whitespace-nowrap"
+                >
+                  <Crown className="w-4 h-4 text-amber-400/90" aria-hidden="true" />
+                  Leaderboard
+                </button>
+              </>
+            )}
           </div>
         </div>
       </main>

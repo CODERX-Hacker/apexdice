@@ -1947,12 +1947,25 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
             });
           } else if (isSwordVsSword) {
             if (isParryTie) {
-              spawnBurst(centerX, flightY, 34, ['#FACC15', '#F59E0B', '#FEF08A', '#000000'], 130, 400, 'line');
+              const p1OvLost = clash.p1Hands.hpLost ?? 0;
+              const p2OvLost = clash.p2Hands.hpLost ?? 0;
+              const hasOverwhelmHit = p1OvLost > 0 || p2OvLost > 0;
+              spawnBurst(
+                centerX,
+                flightY,
+                34,
+                hasOverwhelmHit
+                  ? ['#EF4444', '#F97316', '#FACC15', '#000000']
+                  : ['#FACC15', '#F59E0B', '#FEF08A', '#000000'],
+                130,
+                400,
+                'line',
+              );
               ringsRef.current.push({
                 x: centerX,
                 y: flightY,
                 maxRadius: 96,
-                color: '#EAB308',
+                color: hasOverwhelmHit ? '#EA580C' : '#EAB308',
                 lineWidth: 6,
                 createdAt: attackElapsed,
                 duration: 420,
@@ -1960,16 +1973,47 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
               floatLabelsRef.current.push({
                 x: centerX,
                 y: labelFloatY,
-                text: clash.difference === 0 ? 'CLASH DRAW!' : 'CLASH PARRIED!',
-                subText:
-                  clash.difference === 0
-                    ? `Exact Tie (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · No Damage`
-                    : `Diff 1 (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · No Damage`,
-                color: '#B45309',
+                text: hasOverwhelmHit
+                  ? clash.difference === 0
+                    ? 'OVERWHELM TIE!'
+                    : 'OVERWHELM CLASH!'
+                  : clash.difference === 0
+                  ? 'CLASH DRAW!'
+                  : 'CLASH PARRIED!',
+                subText: hasOverwhelmHit
+                  ? `${clash.difference === 0 ? 'Exact Tie' : 'Diff 1'} (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · Overwhelm Chip`
+                  : clash.difference === 0
+                  ? `Exact Tie (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · No Damage`
+                  : `Diff 1 (${clash.p1Hands.diceValue} vs ${clash.p2Hands.diceValue}) · No Damage`,
+                color: hasOverwhelmHit ? '#C2410C' : '#B45309',
                 createdAt: attackElapsed,
                 duration: 1750,
               });
-              if (sfxEnabled) soundFx.playHit(false);
+              if (p1OvLost > 0) {
+                spawnBurst(p1X, flightY, 18, ['#EF4444', '#F97316', '#FACC15'], 95, 280, 'line');
+                floatLabelsRef.current.push({
+                  x: p1X + 90,
+                  y: labelFloatY + 38,
+                  text: `OVERWHELM -${p1OvLost}`,
+                  subText: 'Clash momentum chip',
+                  color: '#DC2626',
+                  createdAt: attackElapsed,
+                  duration: 1450,
+                });
+              }
+              if (p2OvLost > 0) {
+                spawnBurst(p2X, flightY, 18, ['#EF4444', '#F97316', '#FACC15'], 95, 280, 'line');
+                floatLabelsRef.current.push({
+                  x: p2X - 90,
+                  y: labelFloatY + 38,
+                  text: `OVERWHELM -${p2OvLost}`,
+                  subText: 'Clash momentum chip',
+                  color: '#DC2626',
+                  createdAt: attackElapsed,
+                  duration: 1450,
+                });
+              }
+              if (sfxEnabled) soundFx.playHit(hasOverwhelmHit);
             } else {
               spawnBurst(centerX, flightY, 26, ['#F59E0B', '#FBBF24', '#FEF08A', '#000000'], 120, 350, 'line');
               ringsRef.current.push({
@@ -1998,6 +2042,8 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
             const blockStyleName = BLOCK_ANIM_NAMES[blockVariant];
             const defHealed = shieldDefSeat === 'p1' ? p1Healed : p2Healed;
             const healStyleName = HEAL_ANIM_NAMES[healVariant];
+            const hasCounter = Boolean(clash.counterDamageDealt && clash.counterDamageDealt > 0);
+            const hasOverwhelmChip = clash.damageDealt > 0;
 
             spawnBurst(shieldX, flightY, 28, ['#38BDF8', '#60A5FA', '#FACC15', '#FFFFFF'], 110, 340, 'line');
             ringsRef.current.push({
@@ -2016,9 +2062,11 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
               subText:
                 defHealed > 0
                   ? `${healStyleName} · Clean block heal`
-                  : clash.counterDamageDealt && clash.counterDamageDealt > 0
+                  : hasCounter && hasOverwhelmChip
+                  ? `${blockStyleName} · Counter -${clash.counterDamageDealt} · Overwhelm -${clash.damageDealt}`
+                  : hasCounter
                   ? `${blockStyleName} · Counter -${clash.counterDamageDealt} DMG!`
-                  : clash.damageDealt > 0
+                  : hasOverwhelmChip
                   ? `${blockStyleName} · Overwhelm -${clash.damageDealt} chip`
                   : `${blockStyleName} · ${clash.damageBlocked ?? 0} DMG deflected`,
               color: defHealed > 0 ? '#059669' : '#1D4ED8',
@@ -2029,7 +2077,7 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
               spawnHealParticles(defX, groundY);
               if (sfxEnabled) soundFx.playCoinBuy();
             }
-            if (clash.counterDamageDealt && clash.counterDamageDealt > 0) {
+            if (hasCounter) {
               spawnBurst(atkX, flightY, 22, ['#38BDF8', '#F59E0B', '#EF4444'], 100, 300, 'line');
               floatLabelsRef.current.push({
                 x: atkX - defFacing * 120,
@@ -2037,6 +2085,18 @@ export const StickFigureClashCanvas: React.FC<StickFigureClashCanvasProps> = ({
                 text: `COUNTER -${clash.counterDamageDealt}`,
                 subText: 'Clean block riposte',
                 color: '#0284C7',
+                createdAt: attackElapsed,
+                duration: 1450,
+              });
+            }
+            if (hasOverwhelmChip) {
+              spawnBurst(defX, flightY + 12, 16, ['#EF4444', '#F97316', '#FACC15'], 85, 260, 'line');
+              floatLabelsRef.current.push({
+                x: defX + defFacing * 136,
+                y: labelFloatY + 38,
+                text: `OVERWHELM -${clash.damageDealt}`,
+                subText: 'Tight block chip',
+                color: '#DC2626',
                 createdAt: attackElapsed,
                 duration: 1450,
               });

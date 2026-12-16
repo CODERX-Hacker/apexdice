@@ -68,6 +68,7 @@ import {
   signInAsGuest,
   signInWithGoogleAccount,
   signOutAccount,
+  subscribeToArenaGlobalConfig,
   updateEquippedCharm,
   updateEquippedFinalKo,
   updateProfileIdentity,
@@ -263,9 +264,9 @@ function ApexDiceApp() {
     document.body.dataset.state = screen;
   }, [screen]);
 
-  // Load global arena config (banner, maintenance mode, default match tuning)
+  // Subscribe live to global arena config (branding, theme, banner, feature toggles, combat tuning)
   useEffect(() => {
-    void fetchArenaGlobalConfig().then((cfg) => {
+    const applyCfg = (cfg: ArenaGlobalConfig) => {
       setGlobalConfig(cfg);
       setMatchConfig((prev) => ({
         ...prev,
@@ -273,9 +274,23 @@ function ApexDiceApp() {
         startingCredits: cfg.defaultStartingCredits,
         creditsPerTurn: cfg.defaultCreditsPerTurn,
         targetWins: cfg.defaultTargetWins,
+        initialModifier: cfg.defaultRoundModifier,
+        combatRules: {
+          overwhelmChipDamage: cfg.overwhelmChipDamage,
+          counterMinDamage: cfg.counterMinDamage,
+          counterMaxDamage: cfg.counterMaxDamage,
+        },
       }));
-    });
+    };
+    void fetchArenaGlobalConfig().then(applyCfg);
+    const unsub = subscribeToArenaGlobalConfig(applyCfg);
+    return () => unsub();
   }, []);
+
+  useEffect(() => {
+    const title = globalConfig.appTitle?.trim() || 'DiceFight';
+    document.title = `${title} · Tactical Dice Combat Arena`;
+  }, [globalConfig.appTitle]);
 
   // Sync live player presence heartbeat for Admin Panel
   useEffect(() => {
@@ -1110,6 +1125,7 @@ function ApexDiceApp() {
   const handleClaimTossReward = useCallback(
     (reward: TossReward) => {
       if (gameState.phase !== 'coin_toss' || !gameState.coinToss.winnerSeat) return;
+      if (gameState.mode === 'online' && myOnlineSeat !== gameState.coinToss.winnerSeat) return;
       soundFx.playCoinBuy();
       let next = claimTossReward(gameState, reward);
       if ((next.mode === 'ai' || next.mode === 'demo') && next.phase === 'shop_roll' && next.turnSeat === 'p2') {
@@ -1117,7 +1133,7 @@ function ApexDiceApp() {
       }
       commitState(next);
     },
-    [commitState, gameState],
+    [commitState, gameState, myOnlineSeat],
   );
 
   // SHOP HANDLERS
@@ -1567,8 +1583,16 @@ function ApexDiceApp() {
           profile={profile}
           authBusy={authBusy}
           authError={authError}
+          appTitle={globalConfig.appTitle}
+          appSubtitle={globalConfig.appSubtitle}
+          heroDescription={globalConfig.heroDescription}
+          themePreset={globalConfig.themePreset}
           announcementBanner={globalConfig.announcementBanner}
+          announcementBadge={globalConfig.announcementBadge}
+          announcementStyle={globalConfig.announcementStyle}
           maintenanceMode={globalConfig.maintenanceMode}
+          friendsEnabled={globalConfig.friendsEnabled}
+          leaderboardEnabled={globalConfig.leaderboardEnabled}
           onDismissAuthError={() => setAuthError('')}
           onChangeAiDifficulty={setAiDifficulty}
           onGuestLogin={handleGuestLogin}
@@ -1618,7 +1642,7 @@ function ApexDiceApp() {
                   <polygon points="32,12 52,50 12,50" fill="#065F46" />
                   <rect x="25" y="25" width="14" height="14" rx="2" fill="#FEF3C7" transform="rotate(45 32 32)" />
                 </svg>
-                DiceFight
+                {globalConfig.appTitle || 'DiceFight'}
               </button>
               <span className="text-slate-300" aria-hidden="true">
                 ·
@@ -1649,7 +1673,7 @@ function ApexDiceApp() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {gameState.mode === 'online' && (
+              {gameState.mode === 'online' && globalConfig.voiceChatEnabled && (
                 <VoiceAudioHud
                   voiceEnabled={voiceEnabled}
                   micMode={micMode}
@@ -2316,6 +2340,12 @@ function ApexDiceApp() {
             startingCredits: cfg.defaultStartingCredits,
             creditsPerTurn: cfg.defaultCreditsPerTurn,
             targetWins: cfg.defaultTargetWins,
+            initialModifier: cfg.defaultRoundModifier,
+            combatRules: {
+              overwhelmChipDamage: cfg.overwhelmChipDamage,
+              counterMinDamage: cfg.counterMinDamage,
+              counterMaxDamage: cfg.counterMaxDamage,
+            },
           }));
         }}
         onRefreshMyProfile={() => {

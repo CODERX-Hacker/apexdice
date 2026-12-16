@@ -109,12 +109,20 @@ export interface PlayerState {
   activeSkills: string[];
 }
 
+export interface CombatRulesConfig {
+  overwhelmChipDamage: number;
+  counterMinDamage: number;
+  counterMaxDamage: number;
+}
+
 export interface MatchConfig {
   maxHealth: number;
   startingCredits: number;
   creditsPerTurn: number;
   targetWins: number;
   enabledCodes: string[];
+  combatRules?: CombatRulesConfig;
+  initialModifier?: RoundModifierId;
 }
 
 export interface DiceRollOutcome {
@@ -125,6 +133,8 @@ export interface DiceRollOutcome {
   dieSides: 6;
   baseDice: number[];
   bonusDice: number[];
+  critSpinRoll?: number | null;
+  critHit?: boolean;
   rerolledDice: Array<{ from: number; to: number }>;
   pairDoubled: boolean;
   flatBonus: number;

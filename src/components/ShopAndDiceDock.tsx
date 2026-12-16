@@ -85,11 +85,13 @@ export const BattleBar: React.FC<BattleBarProps> = ({
                 {clash.p1Roll.bonusDice.map((v, i) => (
                   <div key={`p1-x-${i}`} className="flex flex-col items-center">
                     <CubeDieSvg value={v} bonus rolling={isRollingClash} size="sm" />
-                    {clash.p1Roll.baseDice.length > 1 && (
-                      <span className="font-mono text-[9px] font-bold text-amber-700 mt-0.5 tabular-nums">
-                        1–{getDieMaxForSlot(clash.p1Roll.baseDice.length)}
-                      </span>
-                    )}
+                    <span className="font-mono text-[9px] font-bold text-amber-700 mt-0.5 tabular-nums">
+                      {clash.p1Roll.critHit
+                        ? 'CRIT +6'
+                        : clash.p1Roll.baseDice.length > 1
+                        ? `1–${getDieMaxForSlot(clash.p1Roll.baseDice.length)}`
+                        : '1–6'}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -106,6 +108,17 @@ export const BattleBar: React.FC<BattleBarProps> = ({
                     <span className="ml-2 text-xs text-emerald-700">+{clash.p1Hands.healedAmount} HP</span>
                   )}
                 </div>
+                {typeof clash.p1Roll.critSpinRoll === 'number' && (
+                  <div
+                    className={`font-mono text-[10px] font-bold tabular-nums ${
+                      clash.p1Roll.critHit ? 'text-amber-700' : 'text-slate-500'
+                    }`}
+                  >
+                    {clash.p1Roll.critHit
+                      ? 'Crit Spin [6] → Joined +6 DMG'
+                      : `Crit Spin [${clash.p1Roll.critSpinRoll}] → Ignored`}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -127,11 +140,17 @@ export const BattleBar: React.FC<BattleBarProps> = ({
                 }`}
               >
                 {clash.shieldOutcome === 'blocked'
-                  ? `Shield Blocked (${clash.damageBlocked ?? 0} Deflected)`
+                  ? `Shield Blocked (${clash.damageBlocked ?? 0} Deflected${
+                      clash.counterDamageDealt && clash.counterDamageDealt > 0
+                        ? ` · Counter ${clash.counterDamageDealt} DMG`
+                        : ''
+                    }${clash.damageDealt > 0 ? ` · Overwhelm ${clash.damageDealt} Chip` : ''})`
                   : clash.shieldOutcome === 'penetrated'
                   ? `Shield Penetrated! ${clash.winnerSeat === 'p1' ? p1.name : p2.name} deals ${clash.damageDealt} DMG`
                   : clash.isSwordTie
-                  ? 'Clash Parried (Diff < 2)'
+                  ? clash.classTriggered === 'Overwhelm' && clash.damageDealt > 0
+                    ? `Parry Draw · Overwhelm ${clash.damageDealt} DMG`
+                    : 'Clash Parried (Diff < 2)'
                   : clash.winnerSeat === 'tie'
                   ? 'Defensive Standoff (0 DMG)'
                   : clash.winnerSeat === 'p1'
@@ -162,11 +181,13 @@ export const BattleBar: React.FC<BattleBarProps> = ({
                 {clash.p2Roll.bonusDice.map((v, i) => (
                   <div key={`p2-x-${i}`} className="flex flex-col items-center">
                     <CubeDieSvg value={v} bonus rolling={isRollingClash} size="sm" />
-                    {clash.p2Roll.baseDice.length > 1 && (
-                      <span className="font-mono text-[9px] font-bold text-amber-700 mt-0.5 tabular-nums">
-                        1–{getDieMaxForSlot(clash.p2Roll.baseDice.length)}
-                      </span>
-                    )}
+                    <span className="font-mono text-[9px] font-bold text-amber-700 mt-0.5 tabular-nums">
+                      {clash.p2Roll.critHit
+                        ? 'CRIT +6'
+                        : clash.p2Roll.baseDice.length > 1
+                        ? `1–${getDieMaxForSlot(clash.p2Roll.baseDice.length)}`
+                        : '1–6'}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -183,6 +204,17 @@ export const BattleBar: React.FC<BattleBarProps> = ({
                     <span className="ml-2 text-xs text-emerald-700">+{clash.p2Hands.healedAmount} HP</span>
                   )}
                 </div>
+                {typeof clash.p2Roll.critSpinRoll === 'number' && (
+                  <div
+                    className={`font-mono text-[10px] font-bold tabular-nums ${
+                      clash.p2Roll.critHit ? 'text-amber-700' : 'text-slate-500'
+                    }`}
+                  >
+                    {clash.p2Roll.critHit
+                      ? 'Crit Spin [6] → Joined +6 DMG'
+                      : `Crit Spin [${clash.p2Roll.critSpinRoll}] → Ignored`}
+                  </div>
+                )}
               </div>
             </div>
           </div>

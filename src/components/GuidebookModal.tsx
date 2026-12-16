@@ -118,9 +118,9 @@ export const GuidebookModal: React.FC<GuidebookModalProps> = ({ open, onClose })
                     3. Attack Classes (Overwhelm, Crit, Counter &amp; Vital)
                   </h3>
                   <p>
-                    • <strong>Overwhelm:</strong> Piercing a Shield deals <strong>+2 breach DMG</strong>; tight blocks (margin ≤1) still bleed <strong>2 chip DMG</strong>!
-                    <br />• <strong>Crit:</strong> Rolling a natural <strong>6</strong> adds <strong>+3 Critical DMG</strong> on winning strikes or shield breaches!
-                    <br />• <strong>Counter:</strong> Cleanly blocking a Sword (margin 2+) reflects <strong>2–4 riposte DMG</strong> back to the attacker!
+                    • <strong>Overwhelm:</strong> Tying or beating by 1 in Sword clashes deals <strong>2 chip DMG</strong> (both take chip if both use Overwhelm on a tie); piercing shields adds <strong>+2 breach DMG</strong> and tight blocks (margin ≤1) still bleed <strong>2 chip DMG</strong>!
+                    <br />• <strong>Crit:</strong> After rolling base dice, spins <strong>1 extra D6</strong>: rolling <strong>6</strong> adds <strong>+6 DMG</strong> to the attack, while 1–5 is ignored!
+                    <br />• <strong>Counter:</strong> Blocking any incoming Sword reflects <strong>2–4 Counter DMG</strong> back to the attacker based on block margin!
                     <br />• <strong>Vital (Heal):</strong> Only heals on a <strong>Clean Block (margin 2+)</strong>, strictly partial (max +5 HP, <strong>never a full heal</strong>). Taking <strong>&gt;5 DMG</strong> or getting pierced cancels healing (0 HP)!
                   </p>
                 </div>

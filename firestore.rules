@@ -84,18 +84,35 @@ service cloud.firestore {
             'updatedBy', 'updatedAtMs', 'updatedAt'
           ])
           && data.keys().hasOnly([
-            'announcementBanner', 'maintenanceMode', 'allowGuestCloudSync',
+            'appTitle', 'appSubtitle', 'heroDescription', 'themePreset',
+            'announcementBanner', 'announcementBadge', 'announcementStyle',
+            'maintenanceMode', 'allowGuestCloudSync',
+            'voiceChatEnabled', 'friendsEnabled', 'leaderboardEnabled',
             'defaultMaxHealth', 'defaultStartingCredits', 'defaultCreditsPerTurn', 'defaultTargetWins',
+            'defaultRoundModifier', 'overwhelmChipDamage', 'counterMinDamage', 'counterMaxDamage',
             'charmsEnabled', 'charmDropRatePct', 'strongMoveRarityBias',
             'updatedBy', 'updatedAtMs', 'updatedAt'
           ])
+          && (!('appTitle' in data) || (data.appTitle is string && data.appTitle.size() >= 1 && data.appTitle.size() <= 40))
+          && (!('appSubtitle' in data) || (data.appSubtitle is string && data.appSubtitle.size() <= 80))
+          && (!('heroDescription' in data) || (data.heroDescription is string && data.heroDescription.size() <= 240))
+          && (!('themePreset' in data) || data.themePreset in ['emerald_gold', 'crimson_obsidian', 'cyber_cobalt', 'royal_violet', 'solar_amber'])
           && data.announcementBanner is string && data.announcementBanner.size() <= 180
+          && (!('announcementBadge' in data) || (data.announcementBadge is string && data.announcementBadge.size() <= 28))
+          && (!('announcementStyle' in data) || data.announcementStyle in ['amber', 'emerald', 'crimson', 'cyber', 'royal'])
           && data.maintenanceMode is bool
           && data.allowGuestCloudSync is bool
+          && (!('voiceChatEnabled' in data) || data.voiceChatEnabled is bool)
+          && (!('friendsEnabled' in data) || data.friendsEnabled is bool)
+          && (!('leaderboardEnabled' in data) || data.leaderboardEnabled is bool)
           && data.defaultMaxHealth is int && data.defaultMaxHealth >= 20 && data.defaultMaxHealth <= 200
           && data.defaultStartingCredits is int && data.defaultStartingCredits >= 0 && data.defaultStartingCredits <= 20
           && data.defaultCreditsPerTurn is int && data.defaultCreditsPerTurn >= 1 && data.defaultCreditsPerTurn <= 10
           && data.defaultTargetWins is int && data.defaultTargetWins >= 1 && data.defaultTargetWins <= 10
+          && (!('defaultRoundModifier' in data) || data.defaultRoundModifier in ['standard', 'power_surge', 'fortified', 'vampiric', 'golden_clash', 'overcharge'])
+          && (!('overwhelmChipDamage' in data) || (data.overwhelmChipDamage is int && data.overwhelmChipDamage >= 1 && data.overwhelmChipDamage <= 4))
+          && (!('counterMinDamage' in data) || (data.counterMinDamage is int && data.counterMinDamage >= 1 && data.counterMinDamage <= 4))
+          && (!('counterMaxDamage' in data) || (data.counterMaxDamage is int && data.counterMaxDamage >= 1 && data.counterMaxDamage <= 6))
           && data.charmsEnabled is bool
           && data.charmDropRatePct is int && data.charmDropRatePct >= 0 && data.charmDropRatePct <= 100
           && data.strongMoveRarityBias is int && data.strongMoveRarityBias >= 0 && data.strongMoveRarityBias <= 100
