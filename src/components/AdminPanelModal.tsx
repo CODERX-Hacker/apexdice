@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   Crown,
+  Download,
   ExternalLink,
   KeyRound,
   Lock,
@@ -1907,6 +1908,41 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
                         />
                       </label>
+                    </div>
+                  </div>
+
+                  {/* SECTION 5: NETLIFY DEPLOYMENT & EXPORT PACKAGES */}
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-900">
+                          5. Netlify Deployment &amp; ZIP Export
+                        </div>
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          Download the ready-to-drop production bundle for{' '}
+                          <span className="font-mono font-semibold">app.netlify.com/drop</span> or the clean full source package for Netlify Git / CLI.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <a
+                        href="./dicefight-netlify.zip"
+                        download="dicefight-netlify.zip"
+                        data-testid="admin-download-netlify-zip"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-xs transition-colors whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                        Download Netlify Drop ZIP
+                      </a>
+                      <a
+                        href="./dicefight-source.zip"
+                        download="dicefight-source.zip"
+                        data-testid="admin-download-source-zip"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-semibold text-xs transition-colors whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                        Download Source Project ZIP
+                      </a>
                     </div>
                   </div>
 

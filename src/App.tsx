@@ -158,10 +158,16 @@ import { IncomingChallengeBanner } from './components/IncomingChallengeBanner';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { OfflineAdminSandboxModal } from './components/OfflineAdminSandboxModal';
 import { GuestAuthModal } from './components/GuestAuthModal';
+import { LoadingScreen } from './components/LoadingScreen';
 import { VoiceAudioHud } from './components/VoiceAudioHud';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 function ApexDiceApp() {
+  const [showIntroLoader, setShowIntroLoader] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('autostart') !== '1' && !params.get('room');
+  });
   const [screen, setScreen] = useState<ScreenMode>('title');
   const [matchConfig, setMatchConfig] = useState<MatchConfig>(DEFAULT_MATCH_CONFIG);
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>('tactician');
@@ -1534,7 +1540,14 @@ function ApexDiceApp() {
 
   return (
     <div className={screen === 'title' ? 'min-h-screen bg-[#0D1A18] text-[#F1ECE1]' : 'min-h-screen bg-white text-slate-900'}>
-
+      {showIntroLoader && (
+        <LoadingScreen
+          appTitle={globalConfig.appTitle}
+          appSubtitle={globalConfig.appSubtitle}
+          themePreset={globalConfig.themePreset}
+          onComplete={() => setShowIntroLoader(false)}
+        />
+      )}
 
       {/* TURN-WISE STICK-FIGURE CLASH ARENA OVERLAY (Connected to "Clash!" Button) */}
       {showStickmanArena && (

@@ -499,9 +499,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
       </main>
 
-      {/* Single flat borderless keyboard hint in bottom safe margin */}
-      <footer className="relative z-10 px-6 sm:px-12 lg:px-20 pb-5 text-xs text-[#8AA198] max-w-7xl w-full mx-auto">
-        Enter Start vs AI · G Rulebook &amp; Codex · M Sound
+      {/* Single flat borderless footer with creator credit and keyboard hints */}
+      <footer className="relative z-10 px-6 sm:px-12 lg:px-20 pb-5 text-xs text-[#8AA198] max-w-7xl w-full mx-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <span className="font-medium text-[#C6D5CF]">Made by Krishna</span>
+        <span className="whitespace-nowrap">Enter Start vs AI · G Rulebook &amp; Codex · M Sound</span>
       </footer>
     </div>
   );
